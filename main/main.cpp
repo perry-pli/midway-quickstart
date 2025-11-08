@@ -1,14 +1,16 @@
+// source /Users/Dad/esp/v5.5.1/esp-idf/export.sh
 #include <stdio.h>
 
-#include "freeRTOS\freeRTOS.h"
-#include "freeRTOS\task.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_mac.h"
 #include "esp_heap_caps.h"
 #define LOG_LOCAL_LEVEL ESP_LOG_VERBOSE
 #include "esp_log.h"
 
 #include "Motor.hpp"
 #include "ESP32Encoder.h"
-#include "driver\ledc.h"
+#include "driver/ledc.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -19,6 +21,7 @@
 #include "driver/spi_master.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "freertos/portmacro.h"
 #include "sdkconfig.h"
 #include "SNTPHelper.hpp"
@@ -51,15 +54,18 @@
 // #define H_START 1.7126933813990632
 
 #define POINT_DENSITY 400
-#define CIRCLE_RADIUS 1.5
+#define CIRCLE_RADIUS 1.25
 // #define CCW 1
-#define LINSPEED 0.01
+#define LINSPEED_ 0.03
 #define BLINK_MS 1000
-#define THE_COLOR Color{255,0,10}
+//#define THE_COLOR Color{255,0,10}
+#define THE_COLOR Color{30,60,255}  // assume blue and red are swapped in old robots
 #define LED_COLOR {THE_COLOR,THE_COLOR,THE_COLOR,Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0}}
-// #define LED_COLOR {THE_COLOR,Color{0, 0, 0}}
+//#define LED_COLOR {Color{255, 0, 0}, Color{128,128,0}, Color{0,255,0}, Color{0,128,128}, Color{0,0,255}, Color{128,0,128}, Color{0,0,0}}
+//#define CMD_COLOR {Color{77,77,95}, Color{92,104,69}, Color{159,61,38}, Color{148,72,36}, Color{200,40,35}, Color{107,76,73}}
 
 double ROBOT_WIDTH = 0.13; // in meters
+int num_points = POINT_DENSITY;
 
 #define CONNECT_WIFI 1
 // #define WANDER 1
@@ -72,21 +78,22 @@ static const char *TAG = "MAIN";
 
 enum class State
 {
-    OFFLINE,
-    IDLE,
-    ACTIVE_MOVING,
-    ACTIVE_STOPPED,
-    ACTIVE_WANDERING,
-    ESCAPED_REVERSE,
-    ESCAPED_ROTATE,
-    REVERSE_THE_OTHER_WAY,
-    WAITING_FOR_HUMAN,
-    CALIB_IMU,
-    SPIN_IN_PLACE
+    OFFLINE = 0,
+    IDLE = 1,
+    ACTIVE_MOVING = 2,
+    ACTIVE_STOPPED = 3,
+    ACTIVE_WANDERING = 4,
+    ESCAPED_REVERSE = 5,
+    ESCAPED_ROTATE = 6,
+    REVERSE_THE_OTHER_WAY = 7,
+    WAITING_FOR_HUMAN = 8,
+    CALIB_IMU = 9,
+    SPIN_IN_PLACE = 10
 };
 std::map<int, float> speedChanges;
 float xPoses[POINT_DENSITY];
 float yPoses[POINT_DENSITY];
+float LINSPEED = LINSPEED_;
 
 ESP32Encoder encoderLeft;
 ESP32Encoder encoderRight;
@@ -98,7 +105,7 @@ VL53L0X sensorLeft;
 VL53L0X sensorRight;
 
 LED led;
-PurePursuit purePursuit = PurePursuit(0.05); // Look ahead distance 0.05
+PurePursuit purePursuit = PurePursuit(0.10); // Look ahead distance 0.05
 
 State state = State::IDLE;
 static int thresh;
@@ -114,13 +121,13 @@ static void runTheRobot(void *pvParameters)
     int64_t rotateTimer = 0;
     int64_t rotateMaxTime = 0;
     bool needToRotateTheOtherWay = false;
-    Pose2d pose;
+    Pose2d pose, realpose;
     int hitTheLineCount = 0;
 
-    // for (int i = 0; i < 200; ++i) {  // squircle
-    //     float t = i/200.0*2*3.1415926; // t from 0 to 2*PI
-    //     xPoses[i] = 1*signum(sin(t))*pow(abs(sin(t)),0.2);
-    //     yPoses[i] = 1*signum(cos(t))*pow(abs(cos(t)),0.2);
+    // for (int i = 0; i < POINT_DENSITY; ++i) {  // squircle
+    //      float t = i/POINT_DENSITY*2*3.1415926; // t from 0 to 2*PI
+    //      xPoses[i] = 1*signum(sin(t))*pow(abs(sin(t)),0.2);
+    //      yPoses[i] = 1*signum(cos(t))*pow(abs(cos(t)),0.2)-1;
     // }
 
     // for (int i = 0; i < 200; ++i) {  // lissajous figure
@@ -141,8 +148,6 @@ static void runTheRobot(void *pvParameters)
     //     yPoses[i] = 0;
     // }
 
-
-
     #ifdef CCW
     for (int i = 0; i < POINT_DENSITY; ++i) 
     {
@@ -151,6 +156,7 @@ static void runTheRobot(void *pvParameters)
         yPoses[i] = CIRCLE_RADIUS * cos(t);
     }
     #else
+    printf("Creating clockwise circle path\n");
     for (int i = 0; i < POINT_DENSITY; ++i) 
     {
         float t = i / (float)POINT_DENSITY * 2 * 3.1415926; // t from 0 to 2*PI
@@ -170,13 +176,14 @@ static void runTheRobot(void *pvParameters)
     #endif
     #endif
 
-
     purePursuit.setPath(xPoses, yPoses, POINT_DENSITY);
     purePursuit.start();
+    printf("Starting main loop\n");
     while (true)
     {
         // printf("IMU YAW: %f\n", IMUHelper::getYaw(true));
         int reflectance = colorSensor.getClear();
+        // printf("Reflectance: %d, Thresh: %d\n", reflectance, thresh);
 #ifndef WANDER        
         if (reflectance > thresh && state == State::ACTIVE_MOVING)
         {
@@ -192,6 +199,9 @@ static void runTheRobot(void *pvParameters)
             // ESP_LOGW(TAG, "Reflectance threshold exceeded! Stopping. Reflectance is %d", reflectance);
         }
 #endif
+
+// printf("State: %d\n", (int)state);
+
 #ifdef WANDER
         if (reflectance > thresh)
         {
@@ -330,6 +340,7 @@ static void runTheRobot(void *pvParameters)
                 #else
                 Odometry::seed(Pose2d({0.0, CIRCLE_RADIUS, 0})); // Seed the odometry with a starting pose squircle/circle
                 #endif
+                state = State::ACTIVE_MOVING;
             #endif
             Odometry::start();
             // state = State::ACTIVE_MOVING;
@@ -342,26 +353,49 @@ static void runTheRobot(void *pvParameters)
             if (!purePursuit.checkStop())
             {
                 pose = Odometry::getCurrentPose();
+                realpose = Odometry::getRealPose();
                 purePursuit.compute(pose.getX(),
                                     pose.getY(),
                                     pose.getHeading());
                 double omega = purePursuit.getCurvature() * LINSPEED; // m^-1 v_d = 0.01 m/s
                 double right = (LINSPEED + ROBOT_WIDTH * omega / 2.0);
                 double left = (LINSPEED - ROBOT_WIDTH * omega / 2.0);
+                if (std::max(fabs(right), fabs(left)) > 1.5*LINSPEED){
+                    if (fabs(right) > fabs(left)){
+                        right = 1.5*LINSPEED * (right/fabs(right));
+                        left = left * (1.5*LINSPEED/fabs(right));
+                    } else {
+                        left = 1.5*LINSPEED * (left/fabs(left));
+                        right = right * (1.5*LINSPEED/fabs(left));
+                    }
+                }
+                
+                // left = right = LINSPEED; // temp disable turning
+               printf("X: %f, Y: %f, H: %f, RX: %f, RY: %f, RH: %f\n", pose.getX(), pose.getY(), pose.getHeading() * 180 / M_PI, realpose.getX(), realpose.getY(), realpose.getHeading() * 180 / M_PI);
 
-                printf("Left: %f, Right: %f, Omega: %f, curvature: %f, X: %f, Y: %f, H: %f, Gx: %f, Gy: %f\n", left, right, omega, purePursuit.getCurvature(), pose.getX(), pose.getY(), pose.getHeading() * 180 / M_PI, purePursuit.getGoalX(), purePursuit.getGoalY());
+                // printf("Left: %f, Right: %f, Omega: %f, curvature: %f, X: %f, Y: %f, H: %f, Gx: %f, Gy: %f\n", left, right, omega, purePursuit.getCurvature(), pose.getX(), pose.getY(), pose.getHeading() * 180 / M_PI, purePursuit.getGoalX(), purePursuit.getGoalY());
                 motorLeft.setReferenceMetersPerSec(left);
                 motorRight.setReferenceMetersPerSec(right);
-                Telemetry::publishData("path_step", purePursuit.getPath()->getCurrentIndex());
+                // Telemetry::publishData("path_step", purePursuit.getPath()->getCurrentIndex());
             }
             else
             {
-                purePursuit = PurePursuit(0.05);
-                purePursuit.setPath(xPoses, yPoses, 200);
-                purePursuit.start();
+                #ifdef CONNECT_WIFI
+                    purePursuit = PurePursuit(0.10);
+                    purePursuit.setPath(xPoses, yPoses, num_points);
+                    purePursuit.start();               
+                    printf("restarting\n");
+                    // motorLeft.stop();
+                    // motorRight.stop();
+                    // ESP_LOGW(TAG, "Reached the goal!");
+                #else
+                    purePursuit = PurePursuit(0.10);
+                    purePursuit.setPath(xPoses, yPoses, POINT_DENSITY);
+                    purePursuit.start();
+                #endif
                 // motorLeft.stop();
                 // motorRight.stop();
-                ESP_LOGW(TAG, "Reached the goal!");
+                // ESP_LOGW(TAG, "Reached the goal!");
             }
             break;
         }
@@ -399,7 +433,7 @@ static void setupHardware(void)
     led.set_color_rgb(255, 255, 255);
     // Add timeout for IMUHelper::init()
     {
-        const int timeout_ms = 2000;
+        const int timeout_ms = 10000;
         int elapsed = 0;
         bool imu_init_done = false;
         TaskHandle_t imuInitTask;
@@ -490,8 +524,12 @@ static void setupHardware(void)
         []()
         { return motorRight.getMotorSpeedMetersPerSec(); },
         []()
-        { return IMUHelper::getYaw(); }, // Get yaw from IMU
-        50                               // Update period in milliseconds
+        { return motorLeft.getDistanceM(); },
+        []()
+        { return motorRight.getDistanceM(); },
+        []()
+        { return IMUHelper::getYaw(); } // Get yaw from IMU
+        // 50                               // Update period in milliseconds
     );
 
     SettingsHelper::applySettings();
@@ -509,7 +547,7 @@ static void connect_wifi(void *pvParameters)
     SNTPHelper::print_current_time();
     Telemetry::waitForConnection();
 
-    SubscriptionHandle ledHandle = Telemetry::subscribe("led", [led](const char *topic, const char *data, int data_len)
+    SubscriptionHandle ledHandle = Telemetry::subscribe("led", [](const char *topic, const char *data, int data_len)
                                                     {
             // parse data in string formation r,g,b
         ESP_LOGI(TAG, "Received LED command: %.*s", data_len, data);
@@ -522,7 +560,7 @@ static void connect_wifi(void *pvParameters)
     SubscriptionHandle handlePos = Telemetry::subscribe("pos", [](const char *topic, const char *data, int data_len)
                                                         {
 
-        const char* ptr = data + 3;
+        const char* ptr = data; // + 3;
         float x = 0;
         memcpy(&x, ptr, sizeof(float));
         ptr += sizeof(float);
@@ -530,7 +568,13 @@ static void connect_wifi(void *pvParameters)
         memcpy(&y, ptr, sizeof(float));
         ptr += sizeof(float);
         ESP_LOGI(TAG, "Received position command: x=%f, y=%f", x, y);
-        Odometry::seed(Pose2d(x, y, Odometry::getCurrentPose().getHeading()));
+        Vector2d cam_pos;
+        cam_pos << x, y;  
+        //Pose2d realpose;
+        //realpose = Odometry::getRealPose();
+        //cam_pos << realpose.getX(), realpose.getY();  // use simulated pose
+        Odometry::do_cam_update(cam_pos);
+        // Odometry::seed(Pose2d(x, y, Odometry::getCurrentPose().getHeading()));
     });
     SubscriptionHandle handleCommand = Telemetry::subscribe("command", [](const char *topic, const char *data, int data_len)
                                                             {
@@ -551,10 +595,55 @@ static void connect_wifi(void *pvParameters)
         else if (strncmp(data, "stop", data_len) == 0)
         {
             ESP_LOGI(TAG, "Stopping the robot");
-            motorLeft.brake();
-            motorRight.brake();
+            motorLeft.stop();
+            motorRight.stop();
             ::state = State::IDLE;
         }
+        else if (strncmp(data, "respos", 6) == 0)
+        {
+            // Format: "respos,x,y,heading"
+            float x = 0, y = 0, heading = 0;
+            // copy into a null-terminated buffer since data may not be null-terminated
+            const int BUF_SZ = 128;
+            char buf[BUF_SZ];
+            int copy_len = data_len < (BUF_SZ - 1) ? data_len : (BUF_SZ - 1);
+            memcpy(buf, data, copy_len);
+            buf[copy_len] = '\0';
+
+            // Expect prefix "respos," then three floats separated by commas
+            char *p = buf;
+            if (strncmp(p, "respos,", 7) != 0) {
+                ESP_LOGW(TAG, "Malformed respos command: %.*s", data_len, data);
+            } else {
+                p += 7; // move past "respos,"
+                char *endptr = nullptr;
+                x = strtof(p, &endptr);
+                if (endptr == p) {
+                    ESP_LOGW(TAG, "Malformed respos command (x): %.*s", data_len, data);
+                } else {
+                    p = endptr;
+                    if (*p == ',') ++p;
+                    y = strtof(p, &endptr);
+                    if (endptr == p) {
+                        ESP_LOGW(TAG, "Malformed respos command (y): %.*s", data_len, data);
+                    } else {
+                        p = endptr;
+                        if (*p == ',') ++p;
+                        heading = strtof(p, &endptr);
+                        if (endptr == p) {
+                            ESP_LOGW(TAG, "Malformed respos command (heading): %.*s", data_len, data);
+                        } else {
+                            ESP_LOGI(TAG, "Resetting odometry to x=%f, y=%f, heading=%f", x, y, heading);
+                            Odometry::seed(Pose2d(x, y, heading));
+                            Odometry::realseed(Pose2d(x, y, heading));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Original sscanf-based parsing (kept commented for reference)
+        /*
         else if (strncmp(data, "respos", 6) == 0)
         {
             // Format: "respos,x,y,heading"
@@ -563,10 +652,12 @@ static void connect_wifi(void *pvParameters)
             if (parsed == 3) {
                 ESP_LOGI(TAG, "Resetting odometry to x=%f, y=%f, heading=%f", x, y, heading);
                 Odometry::seed(Pose2d(x, y, heading));
+                Odometry::realseed(Pose2d(x, y, heading));
             } else {
                 ESP_LOGW(TAG, "Malformed respos command: %.*s", data_len, data);
             }
         }
+        */
         else if (strncmp(data, "load_path", 9) == 0)
         {
             // Format: "load_pathAxyxyxy..." where A is int, x/y are floats
@@ -574,9 +665,11 @@ static void connect_wifi(void *pvParameters)
                 ESP_LOGW(TAG, "Malformed load_path command: too short");
             } else {
                 // Pointer to start of packed data
+                // Crashes when n > 121. Buffer is set to 1024 bytes in JS side in"C:\esp\v5.4.1\esp-idf\components\mqtt\Kconfig" is too small
                 const char* ptr = data + 9;
                 int n = 0;
                 memcpy(&n, ptr, sizeof(int));
+                num_points = n;
                 ptr += sizeof(int);
                 if (n > POINT_DENSITY) n = POINT_DENSITY;
                 if (data_len < 9 + sizeof(int) + n * 2 * sizeof(float)) {
@@ -592,6 +685,7 @@ static void connect_wifi(void *pvParameters)
                         yPoses[i] = y;
                     }
                     ESP_LOGI(TAG, "Loaded path with %d points. x[0]=%f, y[0]=%f", n, xPoses[0], yPoses[0]);
+                    printf("Loaded path with %d points. x[0]=%f, y[0]=%f\n", n, xPoses[0], yPoses[0]);
                     purePursuit.setPath(xPoses, yPoses, n);
                     purePursuit.start();
                     state = State::ACTIVE_MOVING;
@@ -601,14 +695,14 @@ static void connect_wifi(void *pvParameters)
         else if (strncmp(data, "led", 3) == 0)
         {
             // Format: "ledA[r,g,b][r,g,b]..." where A is int, followed by A sets of 3 uint8_t values for r,g,b
-            if (data_len < 3 + sizeof(int)) {
+            if (data_len < 3 + sizeof(char)) {
                 ESP_LOGW(TAG, "Malformed led command: too short");
             } else {
                 const char* ptr = data + 3;
-                int n = 0;
-                memcpy(&n, ptr, sizeof(int));
-                ptr += sizeof(int);
-                if (data_len < 3 + sizeof(int) + n * 3 * sizeof(uint8_t)) {
+                char n = 0;
+                memcpy(&n, ptr, sizeof(char));
+                ptr += sizeof(char);
+                if (data_len < 3 + sizeof(char)*(n * 3+1)) {
                     ESP_LOGW(TAG, "Malformed led command: not enough data for %d colors", n);
                 } else {
                     std::vector<Color> colors;
@@ -618,19 +712,40 @@ static void connect_wifi(void *pvParameters)
                         uint8_t b = ptr[2];
                         colors.push_back(Color{r, g, b});
                         ptr += 3;
+                        printf("Color %d: R=%d G=%d B=%d\n", i, r, g, b);
                     }
                     ESP_LOGI(TAG, "Loaded LED pattern with %d colors. First: R=%d G=%d B=%d", n, colors[0].r, colors[0].g, colors[0].b);
                     led.change_blink_pattern(colors);
                 }
             }
         }
+        else if (strncmp(data, "load_led", 8) == 0)
+        {
+            // Format: "load_ledrgb" r,g,b are 3 chars
+            if (data_len < 3 + sizeof(char)) {
+                ESP_LOGW(TAG, "Malformed led command: too short");
+            } else {
+                const char* ptr = data + 8;
+                if (data_len < 8 + sizeof(char)*(3)) {
+                    ESP_LOGW(TAG, "Malformed led command: not enough data for RGB");
+                } else {
+                    uint8_t r = ptr[0];
+                    uint8_t g = ptr[1];
+                    uint8_t b = ptr[2];
+                    printf("Color set to R=%d G=%d B=%d\n", r, g, b);
+                    ESP_LOGI(TAG, "Set LED to: R=%d G=%d B=%d", r, g, b);
+                    led.set_color_rgb(r, g, b);
+                }
+            }
+        }
         else
         {
             ESP_LOGW(TAG, "Unknown command: %.*s", data_len, data);
-        } });
-
-    vTaskDelete(NULL);
+        } 
+    });
+    vTaskDelete(NULL);  // moved here from 667
 }
+
 #endif
 
 extern "C" void app_main()
@@ -643,9 +758,13 @@ extern "C" void app_main()
 
     setupHardware();
     #ifdef CONNECT_WIFI
-    xTaskCreate(connect_wifi, "connect_wifi", 8192, NULL, 5, NULL);
+        xTaskCreate(connect_wifi, "connect_wifi", 8192, NULL, 5, NULL);
+        printf("Waiting for wifi...\n");
+        vTaskDelay(10000 / portTICK_PERIOD_MS); // wait 10 second for wifi to init
+        printf("Setting up odometry publishing ...\n");
+        Odometry::setupPublishing(50);    // Update period in milliseconds
     #endif
-
+    
     SettingsHelper::addDoubleSetting("robotWidth", ROBOT_WIDTH);
     ROBOT_WIDTH = SettingsHelper::getDoubleSetting("robotWidth");
     SettingsHelper::registerDoubleCallback("robotWidth", [](const std::pair<const char *, double> &setting)
@@ -668,9 +787,35 @@ extern "C" void app_main()
     snprintf(macString, sizeof(macString), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     printf("MAC Address: %s\n", macString);
 
-
     TaskHandle_t robotHandle;
     xTaskCreate(runTheRobot, "runTheRobot", 10240, NULL, 5, &robotHandle);
     
+    Color thecolor = colorSensor.getColor();
+    //vTaskDelay(2000 / portTICK_PERIOD_MS); // wait for sensor to stabilize
+    thecolor = colorSensor.getColor();
+    printf("Initial Color Readings R:%d G:%d B:%d\n", thecolor.r, thecolor.g, thecolor.b);
+
+    // Find best match in CMD_COLOR use it to set LINSPEED
+    // Color cmd_colors[] = CMD_COLOR;
+    // const int CMD_COUNT = sizeof(cmd_colors) / sizeof(cmd_colors[0]);
+    // int bestIdx = -1;
+    // double bestDist = 1e12;
+    // for (int i = 0; i < CMD_COUNT; ++i) {
+    //     double dr = (double)thecolor.r - (double)cmd_colors[i].r;
+    //     double dg = (double)thecolor.g - (double)cmd_colors[i].g;
+    //     double db = (double)thecolor.b - (double)cmd_colors[i].b;
+    //     double dist = sqrt(dr * dr + dg * dg + db * db);
+    //     if (dist < bestDist) {
+    //         bestDist = dist;
+    //         bestIdx = i;
+    //     }
+    // }
+    // if (bestIdx >= 0  && bestDist < 20) {
+    //     printf("Best CMD_COLOR index=%d dist=%.2f \n", bestIdx, bestDist);
+    //     // LINSPEED = (bestIdx+1)*0.5;  // 0.5, 1.0, 1.5, 2.0, 2.5, 3.0
+    // } else {
+    //     printf("No CMD_COLOR entries found\n");
+    //     printf("Best CMD_COLOR index=%d dist=%.2f \n", bestIdx, bestDist);
+    // }
     
 }
