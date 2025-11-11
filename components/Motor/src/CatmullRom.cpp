@@ -1,6 +1,7 @@
 // Code modified from https://github.com/purwar2016/PreciseMovement-library
 #include "CatmullRom.h"
 #include <cmath>
+#include <stdio.h>
 
 CatmullRom::CatmullRom() { }
 
@@ -39,14 +40,17 @@ bool CatmullRom::next()
 {
     if (hasNext())
     {
+       //printf("before %f,%f,%f,%d\n", _parameterStepSize, _t, (float)_stepSize, _iterationArrayIndex);
         _t += _parameterStepSize;
+        //printf("after %f,%f,%f,%d\n",  _parameterStepSize, _t, (float)_stepSize, _iterationArrayIndex);
+
         if (_t > 1)
         {
             // Advance one array index.
             _iterationArrayIndex++;
             int stepSize = _iterationArrayIndex == _numPoints - 3 ? END_STEP_SIZE : _stepSize;
             _parameterStepSize = getParameterStep(_iterationArrayIndex, stepSize);
-            _t = _parameterStepSize;
+            _t =  _parameterStepSize;
         }
         interpolate(_iterationArrayIndex, _t, &_iterationX, &_iterationY);
 
@@ -128,7 +132,7 @@ float CatmullRom::getIterationY()
 void CatmullRom::resetIterator(float stepSize)
 {
     _iterationIndex = 0;
-    _iterationArrayIndex = 1;
+    _iterationArrayIndex = 1; // 1; Changed by PL 10/31/2025
     _t = 0;
     _stepSize = stepSize;
     _parameterStepSize = getParameterStep(_iterationArrayIndex, _stepSize);
@@ -197,7 +201,7 @@ float CatmullRom::getParameterStep(int i, float targetStep)
     {
         float distance = getDistance(_pathX[i], _pathY[i], _pathX[i + 1], _pathY[i + 1]);
         float step = targetStep / distance;
-        return step < 1 ? step : 1;
+        return step < 1 ? step : 1; 
     }
     else
     {

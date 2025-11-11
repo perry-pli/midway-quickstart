@@ -1,6 +1,6 @@
 #include "Motor.hpp" // Include the header file for the Motor class
-#include "driver\ledc.h"
-#include "driver\gpio.h"
+#include "driver/ledc.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
 #include "ESP32Encoder.h"
 #include <cmath>
@@ -311,6 +311,10 @@ double Motor::getMotorSpeed() {
     double speed = motor_speed;
     if (encoderMutex) xSemaphoreGive(encoderMutex);
     return speed; // Return the current motor speed
+}
+
+double Motor::getDistanceM() {
+    return (double)getDistanceTicks() / RATIO * 2 * PI * WHEEL_RADIUS; // Convert counts to meters
 }
 
 double Motor::getMotorSpeedMetersPerSec() {

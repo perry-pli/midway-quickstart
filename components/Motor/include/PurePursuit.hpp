@@ -9,7 +9,7 @@ class PurePursuit
 {
 public:
     static constexpr int MIN_PATH_LENGTH = 4;
-    static constexpr float DEFAULT_INTERPOLATION_STEP = 20; // mm
+    static constexpr float DEFAULT_INTERPOLATION_STEP = 1; // m this was 20 (mm) is wrong should be 0.02 (m)
     PurePursuit(double LOOK_AHEAD);
     void start();
     bool checkStop();

@@ -1,9 +1,9 @@
 {
   "C_Cpp.intelliSenseEngine": "default",
   "idf.espIdfPathWin": "C:\\esp\\v5.4.1\\esp-idf",
-  "idf.pythonInstallPath": "C:\\esp\\.espressif\\tools\\idf-python\\3.11.2\\python.exe",
+  "idf.pythonInstallPath": "/usr/local/bin/python3",
   "idf.openOcdConfigs": [
-    "board/esp32-wrover-kit-3.3v.cfg"
+
   ],
   "idf.portWin": "COM4",
   "idf.toolsPathWin": "C:\\esp\\.espressif",
@@ -97,5 +97,18 @@
     "typeindex": "cpp",
     "valarray": "cpp",
     "queue": "cpp"
-  }
+  },
+  "idf.espIdfPath": "/Users/Dad/esp/v5.5.1/esp-idf",
+  "idf.toolsPath": "/Users/Dad/.espressif/tools",
+  "idf.port": "/dev/tty.usbserial-0001",
+  "idf.pythonBinPath": "/usr/local/bin/python3",
+  "terminal.integrated.profiles.osx": {
+    "bash (login)": {
+      "path": "bash",
+      "args": [
+        "-l"
+      ]
+    }
+  },
+  "terminal.integrated.defaultProfile.osx": "bash (login)"
 }

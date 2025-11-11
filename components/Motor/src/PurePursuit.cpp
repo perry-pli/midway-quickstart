@@ -26,6 +26,7 @@ double PurePursuit::getDistance(float x0, float y0, float x1, float y1)
 void PurePursuit::start()
 {
 	_stop = false;
+	printf("Interpolation step: %f\n", _interpolationStep);
 	(*_path).resetIterator(_interpolationStep);
 }
 
@@ -74,6 +75,10 @@ void PurePursuit::computeNextGoalPoint(double xPos, double yPos)
 		
 		if (prevDist < dist || !path.hasNext()) // break when we reach the end of the path or the distance starts increasing
 		{
+			if (prevDist < dist)
+			{
+				path.prev();
+			}
 			break;
 		}
 		else
@@ -118,12 +123,16 @@ void PurePursuit::compute(double xPos, double yPos, double heading)
 	double xGoalRelRobot = xGoalTranslated * cos(phi) + yGoalTranslated * sin(phi);
 
 	// 5. Calculate the curvature.
-	_curvature = 2 * xGoalRelRobot / _LOOK_AHEAD / _LOOK_AHEAD;
+	// _curvature = 2 * xGoalRelRobot / _LOOK_AHEAD / _LOOK_AHEAD;
+	// distance may not be LOOK_AHEAD if the path is too far away
+	double dist = getDistance(xPos, yPos, _goalX, _goalY);
+	_curvature = 2 * xGoalRelRobot / dist / dist;
+
 
 	// 6. Update the vehicle's position.
 	// Vehicle's position is updated using dead reckoning at set interval.
 
-	// printf("%f,%f,%f,%f,%f,%f,%f,%llu\n", xPos, yPos, heading, _goalX, _goalY, xGoalRelRobot, _curvature, esp_timer_get_time());
+	// printf("%f,%f,%f,%f,%f,%f\n", xPos, yPos, heading, _goalX, _goalY, (float) _curvature);
 	// Print debug info
 	// Serial.print("c: "); Serial.print(_curvature);
 	// Serial.print(", xPos: "); Serial.print(xPos);
@@ -162,6 +171,7 @@ void PurePursuit::compute(double xPos, double yPos, double heading)
 			// Serial.println(theta);
 			_stop = true;
 		}
+		// _stop = true;
 	}
 
 }

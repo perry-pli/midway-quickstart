@@ -7,7 +7,8 @@ file(GLOB_RECURSE MOTOR_SRCS
 )
 # Include
 set(MOTOR_INCS
-    "include/")
+    "include/"
+    "../eigen/include")
 
 # Public component requirement
 set(MOTOR_REQUIRES

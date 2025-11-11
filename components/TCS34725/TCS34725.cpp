@@ -128,10 +128,10 @@ esp_err_t TCS34725::init(i2c_port_t i2c_port, gpio_num_t power_pin) {
     esp_timer_create(&timer_args, &timer);
     esp_timer_start_periodic(timer, 100000); // 100 ms interval
 
-    // publish to telemetry
-    Telemetry::registerPeriodicCallback([this]() {
-        
-    },PublishFrequency::HZ_1);
+    // publish to telemetry - commented out by PL 10/26/2025
+    //  Telemetry::registerPeriodicCallback([this]() {
+   //     
+   // },PublishFrequency::HZ_1);
 
     return ESP_OK;
 }

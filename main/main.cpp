@@ -60,14 +60,15 @@
 #define BLINK_MS 1000
 //#define THE_COLOR Color{255,0,10}
 #define THE_COLOR Color{30,60,255}  // assume blue and red are swapped in old robots
-#define LED_COLOR {THE_COLOR,THE_COLOR,THE_COLOR,Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0}}
-//#define LED_COLOR {Color{255, 0, 0}, Color{128,128,0}, Color{0,255,0}, Color{0,128,128}, Color{0,0,255}, Color{128,0,128}, Color{0,0,0}}
+//#define LED_COLOR {THE_COLOR,THE_COLOR,THE_COLOR,Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0}}
+#define LED_COLOR {Color{255, 0, 0}, Color{128,128,0}, Color{0,255,0}, Color{0,128,128}, Color{0,0,255}, Color{128,0,128}, Color{0,0,0}}
 //#define CMD_COLOR {Color{77,77,95}, Color{92,104,69}, Color{159,61,38}, Color{148,72,36}, Color{200,40,35}, Color{107,76,73}}
 
 double ROBOT_WIDTH = 0.13; // in meters
 int num_points = POINT_DENSITY;
 
 #define CONNECT_WIFI 1
+// #define COLOR_SENSOR 1
 // #define WANDER 1
 // VL53L0X sensor;
 TCS34725 colorSensor = TCS34725();
@@ -182,6 +183,7 @@ static void runTheRobot(void *pvParameters)
     while (true)
     {
         // printf("IMU YAW: %f\n", IMUHelper::getYaw(true));
+#ifdef COLOR_SENSOR
         int reflectance = colorSensor.getClear();
         // printf("Reflectance: %d, Thresh: %d\n", reflectance, thresh);
 #ifndef WANDER        
@@ -199,9 +201,11 @@ static void runTheRobot(void *pvParameters)
             // ESP_LOGW(TAG, "Reflectance threshold exceeded! Stopping. Reflectance is %d", reflectance);
         }
 #endif
+#endif
 
 // printf("State: %d\n", (int)state);
 
+#ifdef COLOR_SENSOR
 #ifdef WANDER
         if (reflectance > thresh)
         {
@@ -211,6 +215,7 @@ static void runTheRobot(void *pvParameters)
             reverseTimer = esp_timer_get_time();
             ESP_LOGW(TAG, "Reflectance threshold exceeded! Escape sequence initiated. Reflectance is %d", reflectance);
         }
+#endif
 #endif
         switch (state)
         {
@@ -343,8 +348,8 @@ static void runTheRobot(void *pvParameters)
                 state = State::ACTIVE_MOVING;
             #endif
             Odometry::start();
-            // state = State::ACTIVE_MOVING;
-            led.configure_blink(BLINK_MS, LED_COLOR, true, 0);
+            state = State::ACTIVE_MOVING;
+            // led.configure_blink(BLINK_MS, LED_COLOR, true, 0);
             break;
         }
         case State::ACTIVE_MOVING:
@@ -433,7 +438,7 @@ static void setupHardware(void)
     led.set_color_rgb(255, 255, 255);
     // Add timeout for IMUHelper::init()
     {
-        const int timeout_ms = 10000;
+        const int timeout_ms = 3000;
         int elapsed = 0;
         bool imu_init_done = false;
         TaskHandle_t imuInitTask;
@@ -505,10 +510,14 @@ static void setupHardware(void)
         state = State::ACTIVE_STOPPED;
     }
 
+    #ifdef COLOR_SENSOR
     colorSensor.init(I2C_NUM_0, GPIO_NUM_5);
+    #endif
 
-    encoderLeft.attachFullQuad(34, 35);
-    encoderRight.attachFullQuad(36, 39);
+//    encoderLeft.attachFullQuad(34, 35);
+//    encoderRight.attachFullQuad(36, 39);
+    encoderLeft.attachFullQuad(GPIO_NUM_34, GPIO_NUM_35);
+    encoderRight.attachFullQuad(GPIO_NUM_36, GPIO_NUM_39);
 
     motorLeft.setup(GPIO_NUM_13, GPIO_NUM_12, GPIO_NUM_16, LEDC_TIMER_0, LEDC_CHANNEL_0, encoderLeft);
     motorRight.setup(GPIO_NUM_27, GPIO_NUM_14, GPIO_NUM_4, LEDC_TIMER_0, LEDC_CHANNEL_1, encoderRight);
@@ -790,6 +799,7 @@ extern "C" void app_main()
     TaskHandle_t robotHandle;
     xTaskCreate(runTheRobot, "runTheRobot", 10240, NULL, 5, &robotHandle);
     
+#ifdef COLOR_SENSOR
     Color thecolor = colorSensor.getColor();
     //vTaskDelay(2000 / portTICK_PERIOD_MS); // wait for sensor to stabilize
     thecolor = colorSensor.getColor();
@@ -817,5 +827,5 @@ extern "C" void app_main()
     //     printf("No CMD_COLOR entries found\n");
     //     printf("Best CMD_COLOR index=%d dist=%.2f \n", bestIdx, bestDist);
     // }
-    
+#endif
 }

@@ -1,0 +1,29 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ESP-IDF: Flash (sourced)",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "-lc",
+        "source /Users/Dad/esp/v5.5.1/esp-idf/export.sh && idf.py -p ${input:serialPort} flash"
+      ],
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": false,
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "serialPort",
+      "type": "promptString",
+      "description": "Serial port to flash (e.g. /dev/tty.SLAB_USBtoUART)",
+      "default": "/dev/tty.usbserial-0001"
+    }
+  ]
+}

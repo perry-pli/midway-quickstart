@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <unistd.h>
-#include <malloc.h>
+#include <stdlib.h>
 
 typedef struct vl53l0x_s vl53l0x_t;
 

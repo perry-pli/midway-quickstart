@@ -1,6 +1,6 @@
 #include <cstdint>
-#include "driver\ledc.h"
-#include "driver\gpio.h"
+#include "driver/ledc.h"
+#include "driver/gpio.h"
 #include "ESP32Encoder.h"
 #include <esp_timer.h>
 #include <string>
@@ -34,6 +34,7 @@ public:
     void setReferenceMetersPerSec(double metersPerSec);
     double calculatePID();
     double getMotorSpeed();
+    double getDistanceM();  // get linear distance in meters
 
     double getMotorSpeedMetersPerSec();
     bool hasPower() {return _hasPower;}

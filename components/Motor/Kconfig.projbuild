@@ -2,7 +2,7 @@ menu "MQTT Telemetry Configuration"
 
     config BROKER_URI
         string "Broker URL"
-        default "mqtts://DRIVE-90531.corp.breckstampede.org:8883"
+        default "mqtt://192.168.100.2:8883"
         help
             URL of an mqtt broker which this example connects to.
 
@@ -17,13 +17,13 @@ menu "WiFi Midway Configuration"
 
     config ESP_WIFI_SSID
         string "WiFi SSID"
-        default "myssid"
+        default "MIDWAY_Robots"
         help
             SSID (network name) for the example to connect to.
 
     config ESP_WIFI_PASSWORD
         string "WiFi Password"
-        default "mypassword"
+        default "MIDWAYBreck2025"
         help
             WiFi password (WPA or WPA2) for the example to use.
     

@@ -157,6 +157,7 @@ void Telemetry::handleReceivedData(const char *topic, const char *data, int data
  ****************************/
 PeriodicHandle Telemetry::registerPeriodicCallback(PeriodicCallback callback, PublishFrequency frequency)
 {
+    printf("Trying to register periodic callback\n");
     if (!isInit)
     {
         ESP_LOGE(TAG, "Telemetry not initialized, cannot register periodic callback");
@@ -176,7 +177,7 @@ PeriodicHandle Telemetry::registerPeriodicCallback(PeriodicCallback callback, Pu
     periodicCallbacks[handle] = info;
 
     ESP_LOGI(TAG, "Registered periodic callback with handle: %d, frequency: %d us", handle, (int)frequency);
-
+    printf("Registered periodic callback with handle: %d, frequency: %d us\n", handle, (int)frequency);
     xSemaphoreGive(periodicMutex);
     // Start periodic task if not already running
     if (!periodicTaskRunning)
@@ -333,20 +334,11 @@ bool Telemetry::publishMessageWithTimestamp(const QueuedMessage &message)
         return false;
     }
 
-    // Create user properties for MQTT v5
-    user_property_arr[0].key = "timestamp";
+    // Publish without MQTT v5-specific user properties to maintain compatibility
+    // with the linked esp-mqtt library in this ESP-IDF installation.
+    (void)message; // silence unused-variable if build-time options remove other code
 
-    // Convert timestamp to string
-    char timestamp_str[32];
-    snprintf(timestamp_str, sizeof(timestamp_str), "%" PRIu64, message.timestamp);
-    user_property_arr[0].value = timestamp_str;
-
-    // Publish with user properties
-    esp_mqtt5_client_set_user_property(&publish_property.user_property, user_property_arr, USE_PROPERTY_ARR_SIZE);
-    esp_mqtt5_client_set_publish_property(client, &publish_property);
     int msg_id = esp_mqtt_client_publish(client, message.topic, message.payload, 0, message.qos, 0);
-    esp_mqtt5_client_delete_user_property(publish_property.user_property); // Clean up user properties
-    publish_property.user_property = NULL;
 
     if (msg_id == -1)
     {
@@ -403,7 +395,7 @@ void Telemetry::publishTask(void *parameter)
 void Telemetry::publishData(const char *topic, const char *payload, int qos)
 {
     // Queue data for publishing with timestamp
-    // queueMessage(topic, payload, qos);
+    queueMessage(topic, payload, qos);
 }
 
 void Telemetry::publishData(const char *topic, double payload, int qos)
@@ -411,7 +403,7 @@ void Telemetry::publishData(const char *topic, double payload, int qos)
     // Convert double to string and queue for publishing
     char payload_str[32];
     snprintf(payload_str, sizeof(payload_str), "%.6f", payload);
-    // queueMessage(topic, payload_str, qos);
+    queueMessage(topic, payload_str, qos);
 }
 
 void Telemetry::publishData(const char *topic, int payload, int qos)
@@ -419,14 +411,14 @@ void Telemetry::publishData(const char *topic, int payload, int qos)
     // Convert int to string and queue for publishing
     char payload_str[32];
     snprintf(payload_str, sizeof(payload_str), "%d", payload);
-    // queueMessage(topic, payload_str, qos);
+    queueMessage(topic, payload_str, qos);
 }
 
 void Telemetry::publishData(const char *topic, bool payload, int qos)
 {
     // Convert bool to string and queue for publishing
     const char *payload_str = payload ? "true" : "false";
-    // queueMessage(topic, payload_str, qos);
+    queueMessage(topic, payload_str, qos);
 }
 /******************************
  * MQTT event handling & init *
@@ -512,10 +504,12 @@ void Telemetry::mqtt5_event_handler(void *handler_args, esp_event_base_t base, i
         // ESP_LOGI(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event->msg_id);
         break;
     case MQTT_EVENT_DATA:
-        if (event->protocol_ver == MQTT_PROTOCOL_V_5)
-        {
-            print_user_property(event->property->user_property);
-        }
+        // Note: some esp-mqtt versions don't expose 'property' in esp_mqtt_event_t.
+        // The original code attempted to print MQTT v5 user properties here, but
+        // accessing `event->property` is not portable across IDF versions and
+        // causes compile errors when that member is absent. Skip printing user
+        // properties to maintain compatibility across ESP-IDF versions.
+        (void)event; // silence unused-variable if other codepath removed
         handleReceivedData(event->topic, event->data, event->data_len);
         break;
     case MQTT_EVENT_ERROR:
@@ -536,7 +530,7 @@ void Telemetry::mqtt5_event_handler(void *handler_args, esp_event_base_t base, i
 void Telemetry::init()
 {
     // Initialization code
-
+    printf("Initializing Telemetry...\n");
     uint8_t mac[6];
     BASE_TOPIC = new char[32];
     esp_efuse_mac_get_default(mac);

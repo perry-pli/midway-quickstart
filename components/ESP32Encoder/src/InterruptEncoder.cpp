@@ -34,8 +34,19 @@ void InterruptEncoder::attach(int aPinNum, int bPinNum) {
 		return;
 	apin = aPinNum;
 	bpin = bPinNum;
-	pinMode(apin, INPUT_PULLUP);
-	pinMode(bpin, INPUT_PULLUP);
+    // only enable internal pull-up for pins that support it (ESP32: 0..33)
++	auto pin_supports_internal_pull = [](int p){ return (p >= 0 && p <= 33); };
++	if (pin_supports_internal_pull(apin)) {
++		pinMode(apin, INPUT_PULLUP);
++	} else {
++		// input-only pad (34..39) — expect external pull resistor
++		pinMode(apin, INPUT);
++	}
++	if (pin_supports_internal_pull(bpin)) {
++		pinMode(bpin, INPUT_PULLUP);
++	} else {
++		pinMode(bpin, INPUT);
++	}
 	attachInterruptArg(digitalPinToInterrupt(apin), encoderAISR,this, CHANGE);
 }
 #else
@@ -77,7 +88,13 @@ void InterruptEncoder::attach(int aPinNum, int bPinNum) {
 
     gpio_reset_pin((gpio_num_t)apin);
     gpio_set_direction((gpio_num_t)apin, GPIO_MODE_INPUT);
-    gpio_set_level((gpio_num_t)apin, GPIO_PULLUP_ONLY);
+    // gpio_set_level was mistakenly used here to set pull mode. Use pull APIs
+    // and avoid enabling internal pull-ups on input-only pads (GPIO34-39).
+    auto pin_supports_internal_pull = [](int p){ return (p >= 0 && p <= (int)GPIO_NUM_33); };
+    if (pin_supports_internal_pull(apin)) {
+        gpio_pullup_en((gpio_num_t)apin);
+    }
+ //   gpio_set_level((gpio_num_t)apin, GPIO_PULLUP_ONLY);
     gpio_set_intr_type((gpio_num_t)apin, GPIO_INTR_ANYEDGE);
 
     gpio_install_isr_service(0);

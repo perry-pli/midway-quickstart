@@ -160,14 +160,21 @@ void ESP32Encoder::attach(int a, int b, encType et) {
 	gpio_pad_select_gpio(bPinNumber);
 	gpio_set_direction(aPinNumber, GPIO_MODE_INPUT);
 	gpio_set_direction(bPinNumber, GPIO_MODE_INPUT);
+	// GPIO34-39 on ESP32 are input-only and do not have internal pull-up/pull-down
+	// Avoid calling the gpio pull APIs on those pins to prevent runtime errors.
+	auto pin_supports_internal_pull = [](gpio_num_t p){
+		int pi = (int)p;
+		return (pi >= 0 && pi <= (int)GPIO_NUM_33);
+	};
 	if(useInternalWeakPullResistors == puType::down){
-		gpio_pulldown_en(aPinNumber);
-		gpio_pulldown_en(bPinNumber);
+		if (pin_supports_internal_pull(aPinNumber)) gpio_pulldown_en(aPinNumber);
+		if (pin_supports_internal_pull(bPinNumber)) gpio_pulldown_en(bPinNumber);
 	}
 	if(useInternalWeakPullResistors == puType::up){
-		gpio_pullup_en(aPinNumber);
-		gpio_pullup_en(bPinNumber);
+		if (pin_supports_internal_pull(aPinNumber)) gpio_pullup_en(aPinNumber);
+		if (pin_supports_internal_pull(bPinNumber)) gpio_pullup_en(bPinNumber);
 	}
+	
 	// Set up encoder PCNT configuration
 	// Configure channel 0
 	r_enc_config.pulse_gpio_num = aPinNumber; //Rotary Encoder Chan A
@@ -185,6 +192,7 @@ void ESP32Encoder::attach(int a, int b, encType et) {
 	r_enc_config		.counter_h_lim = _INT16_MAX;
 	r_enc_config		.counter_l_lim = _INT16_MIN ;
 
+	// This function causes pull-up error 
 	pcnt_unit_config(&r_enc_config);
 
 	// Configure channel 0
@@ -208,6 +216,7 @@ void ESP32Encoder::attach(int a, int b, encType et) {
 		r_enc_config.lctrl_mode = PCNT_MODE_REVERSE;    // prior high mode is now low
 		r_enc_config.hctrl_mode = PCNT_MODE_KEEP; // prior low mode is now high
 	}
+	// This function causes pull-up error 
 	pcnt_unit_config(&r_enc_config);
 
 	// Filter out bounces and noise
@@ -244,7 +253,6 @@ void ESP32Encoder::attach(int a, int b, encType et) {
 
 		attachedInterrupt=true;
 	}
-
 	// Add ISR handler for this unit
 	if (pcnt_isr_handler_add(unit, esp32encoder_pcnt_intr_handler, this) != ESP_OK) {
 		ESP_LOGE(TAG_ENCODER, "Encoder install interrupt handler for unit %d failed", unit);
@@ -261,7 +269,6 @@ void ESP32Encoder::attach(int a, int b, encType et) {
 	pcnt_counter_resume(unit);
 
 	attached = true;
-
 }
 
 void ESP32Encoder::attachHalfQuad(int aPintNumber, int bPinNumber) {

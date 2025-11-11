@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <unistd.h>
-#include <malloc.h>
+#include <stdlib.h>
 #include <driver/i2c.h>
 #pragma once
 

@@ -4,7 +4,14 @@
 #include <esp_timer.h>
 #include <functional>
 #include <mutex>
+#include <Eigen/Dense>
 #pragma once
+
+// Define common Eigen types for better readability
+using Vector3d = Eigen::Vector3d;
+using Vector2d = Eigen::Vector2d;
+using Matrix3d = Eigen::Matrix3d;
+using Matrix2d = Eigen::Matrix2d;
 
 class Twist2d {
 public:
@@ -71,14 +78,23 @@ protected:
     double heading;  // Heading in radians
 };
 
+
 class Odometry {
 public:
-    static void setup(std::function<double(void)> vLeft, std::function<double(void)> vRight, std::function<double(void)> heading, int periodMs);
+    static void setup(std::function<double(void)> vLeft, std::function<double(void)> vRight, std::function<double(void)> DLeft, std::function<double(void)> DRight, std::function<double(void)> heading);
+    static void setupPublishing(int periodMs);
     static void seed(Pose2d pose);
+    static void realseed(Pose2d pose);
     static Pose2d getCurrentPose() {
         return currentPose;
     }
-
+    static Pose2d getRealPose() {
+        return realpose;
+    }
+    static Pose2d do_cam_update(Vector2d& pos_cam) {
+        std::lock_guard<std::mutex> lock(poseMutex); // Lock for thread safety
+        return cam_update(currentPose, pos_cam);
+    }   
     static void setUseImu(bool use) {
         useImu = use;
     }
@@ -87,14 +103,21 @@ public:
 protected:
     static std::mutex poseMutex;
     static Pose2d currentPose;
+    static Pose2d realpose;
     static double lastUpdateTime;
     static double previousHeading;
+    static double lastRightDistance;
+    static double lastLeftDistance;
     static Pose2d updateSimple(double vLeft, double vRight, double headingRad, uint64_t tt);
     static Pose2d updateSimpleNoImu(double vLeft, double vRight, uint64_t tt);
+    static Pose2d updateSimpleNoImu2(double vLeft, double vRight, uint64_t tt);
     static Pose2d update(double vLeft, double vRight, double headingRad, uint64_t tt);
+    static Pose2d cam_update(Pose2d pose_hat, const Vector2d& pos_cam);
     static void timer(void* arg);
     static std::function<double(void)> vLeft;
     static std::function<double(void)> vRight;
+    static std::function<double(void)> DLeft;
+    static std::function<double(void)> DRight;
     static std::function<double(void)> heading;
     static esp_timer_handle_t timerHandle;
     static bool useImu;
