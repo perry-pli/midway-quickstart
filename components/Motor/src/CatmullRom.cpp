@@ -9,6 +9,7 @@ CatmullRom::CatmullRom() { }
 CatmullRom::CatmullRom(float* pathX, float* pathY, int numPoints)
 {
     setPoints(pathX, pathY, numPoints);
+    printf("CatmullRom x[0]=%f, y[0]=%f, x[%d]=%f, y[%d]=%f\n", _pathX[0], _pathY[0], numPoints-1, _pathX[numPoints-1], numPoints-1, _pathY[numPoints-1]);
 }
 
 // Set the data points.
@@ -17,6 +18,8 @@ void CatmullRom::setPoints(float* pathX, float* pathY, int numPoints)
     _pathX = pathX;
     _pathY = pathY;
     _numPoints = numPoints;
+    printf("CatmullRom x[0]=%f, y[0]=%f, x[%d]=%f, y[%d]=%f\n", _pathX[0], _pathY[0], numPoints-1, _pathX[numPoints-1], numPoints-1, _pathY[numPoints-1]);
+
 }
 
 // Print path to serial monitor neatly.
@@ -40,18 +43,18 @@ bool CatmullRom::next()
 {
     if (hasNext())
     {
-       //printf("before %f,%f,%f,%d\n", _parameterStepSize, _t, (float)_stepSize, _iterationArrayIndex);
+        // printf("before %f,%f,%f,%d\n", _parameterStepSize, _t, (float)_stepSize, _iterationArrayIndex);
         _t += _parameterStepSize;
-        //printf("after %f,%f,%f,%d\n",  _parameterStepSize, _t, (float)_stepSize, _iterationArrayIndex);
 
-        if (_t > 1)
+        if (_t >= 1)
         {
             // Advance one array index.
             _iterationArrayIndex++;
             int stepSize = _iterationArrayIndex == _numPoints - 3 ? END_STEP_SIZE : _stepSize;
             _parameterStepSize = getParameterStep(_iterationArrayIndex, stepSize);
-            _t =  _parameterStepSize;
+            _t -= 1; //  _parameterStepSize;
         }
+        // printf("after %f,%f,%f,%d\n",  _parameterStepSize, _t, (float)_stepSize, _iterationArrayIndex);
         interpolate(_iterationArrayIndex, _t, &_iterationX, &_iterationY);
 
         // Serial.print(_iterationX); Serial.print("\t");
@@ -76,12 +79,13 @@ bool CatmullRom::prev()
             // Back one array index
             _iterationArrayIndex--;
             _parameterStepSize = getParameterStep(_iterationArrayIndex, _stepSize);
-            _t = floor(1.0 / _parameterStepSize) * _parameterStepSize;
+            // _t = floor(1.0 / _parameterStepSize) * _parameterStepSize;
+            _t = 1 - _parameterStepSize;  // _parameterStepSize must be less than or equal to 1 
         }
-        else if (_t == 0)
+        /* else if (_t == 0)
         {
             return prev();
-        }
+        } */
         interpolate(_iterationArrayIndex, _t, &_iterationX, &_iterationY);
 
         // Serial.print(_iterationX); Serial.print("\t");
@@ -98,19 +102,31 @@ bool CatmullRom::prev()
 // Returns true if next iteration is valid.
 bool CatmullRom::hasNext()
 {
-    if (_t + _parameterStepSize > 1)
+    if (_iterationArrayIndex >= _numPoints - 1)
     {
-        return _iterationArrayIndex + 4 < _numPoints;
+        return false;
     }
-    return true;
+    else if (_t + _parameterStepSize > 1)
+    {
+        // return _iterationArrayIndex + 4 < _numPoints;
+        return _iterationArrayIndex + 1 < _numPoints - 2;
+    }
+    else if (_t + _parameterStepSize == 1)
+    {
+        return _iterationArrayIndex + 1 <= _numPoints - 1;
+    }
+    else
+    {
+        return true;
+    }    
 }
 
 // Returns true if previous iteration is valid.
 bool CatmullRom::hasPrev()
 {
-    if (_t - _parameterStepSize < 0)
+    if (_t - _parameterStepSize < 0) 
     {
-        return _iterationArrayIndex > 3;
+        return _iterationArrayIndex >= 1;  // was > 3
     }
     return true;
 }
@@ -132,7 +148,7 @@ float CatmullRom::getIterationY()
 void CatmullRom::resetIterator(float stepSize)
 {
     _iterationIndex = 0;
-    _iterationArrayIndex = 1; // 1; Changed by PL 10/31/2025
+    _iterationArrayIndex = 0; // 1; Changed by PL 10/31/2025
     _t = 0;
     _stepSize = stepSize;
     _parameterStepSize = getParameterStep(_iterationArrayIndex, _stepSize);
@@ -181,17 +197,19 @@ float CatmullRom::catmullRomInterpolation(float* ary, int i, float t)
 // Perform catmull interolation on the ith point on the x and y array and store the result.
 void CatmullRom::interpolate(int i, float t, float* x, float* y)
 {
-    if (i + 2 <= _numPoints)
+    if (i + 2 < _numPoints && i - 1 >= 0) // changed from <= to <  on 11/16/2025
     {
         *x = catmullRomInterpolation(_pathX, i, t);
         *y = catmullRomInterpolation(_pathY, i, t);
     }
-    else
+    else if (i == 0 || i + t <= _numPoints-1) // was i+1 < numbPoints - 1
     {
-        // Invalid input.
-        // Serial.println("ERROR: interpolate");
+        *x = t*(_pathX[i + 1]-_pathX[i])+_pathX[i];
+        *y = t*(_pathY[i + 1]-_pathY[i])+_pathY[i]; 
     }
-    
+    else {
+        printf("ERROR: interpolate i=%d, t=%f \n", i, t);
+    }
 }
 
 // Convert the targetStep to the t parameter (0 to 1).
@@ -201,7 +219,8 @@ float CatmullRom::getParameterStep(int i, float targetStep)
     {
         float distance = getDistance(_pathX[i], _pathY[i], _pathX[i + 1], _pathY[i + 1]);
         float step = targetStep / distance;
-        return step < 1 ? step : 1; 
+        // return step < 1 ? step : 1; 
+        return 0.2;  // PL fixed it
     }
     else
     {

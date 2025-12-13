@@ -82,15 +82,24 @@ int IMUHelper::init()
 }
 void IMUHelper::tare()
 {
-    imu.rpt.rv.tare_clear();
-    imu.rpt.rv_game.tare(true, true, true);
+   // imu.rpt.rv.tare_clear();
+   // imu.rpt.rv_game.tare(true, true, true);
+   // imu.rpt.rv.tare(true, true, true);
+    imu.rpt.rv_ARVR_stabilized.tare(true, true, true);
+    imu.rpt.rv_ARVR_stabilized.tare_persist();
+    imu.rpt.rv_geomagnetic.tare(true, true, true);
     imu.rpt.rv.tare_persist();
-    // imu.rpt.rv_geomagnetic.tare(true, true, true);
 }
 void IMUHelper::start()
 {
-    imu.rpt.rv_game.enable(1000UL);
+    printf("Starting IMU reports...\n");
+    // imu.rpt.rv_game.enable(1000UL);
+    imu.disable_all_reports(); // ensure all reports are disabled before enabling desired ones
+    vTaskDelay(100 / portTICK_PERIOD_MS);
+    printf("Enabling ARVR report...\n");
     imu.rpt.rv_ARVR_stabilized.enable(1000UL);
+    // imu.rpt.rv_geomagnetic.enable(1000UL);
+    // imu.rpt.rv.enable(1000UL);
 
     // imu.rpt.cal_gyro.enable(100000UL);
     // imu.rpt.gravity.enable(100000UL);
@@ -107,18 +116,25 @@ void IMUHelper::start()
         {
             switch (rpt_ID)
             {
+            //case SH2_ROTATION_VECTOR: 
+            //    euler = imu.rpt.rv.get_euler(false);
+            //    break;
             case SH2_ARVR_STABILIZED_RV:
                 euler = imu.rpt.rv_ARVR_stabilized.get_euler(false);
-                if (IMUHelper::reverseYaw)
-                {
-                    euler.z = -euler.z;
-                }
+                break;
+
+            case SH2_GEOMAGNETIC_ROTATION_VECTOR:
+                // euler = imu.rpt.rv_geomagnetic.get_euler(false);
                 break;
             default:
-
                 break;
             }
+            if (IMUHelper::reverseYaw)
+            {
+                euler.z = -euler.z;
+            }
         });
+    printf("IMU reports started.\n");
 }
 
 double IMUHelper::getYaw(bool inDegrees)
@@ -126,5 +142,9 @@ double IMUHelper::getYaw(bool inDegrees)
     euler.z += IMUHelper::yawOffset; // Adjust yaw with offset
 
     euler.z = fmod(euler.z + M_PI*2.0, M_PI*2.0); // Normalize to [0, 2pi)
+    if (euler.z > M_PI)
+    {
+        euler.z -= M_PI * 2.0;
+    }
     return inDegrees ? IMUHelper::euler.z * RAD_2_DEG : IMUHelper::euler.z;
 }

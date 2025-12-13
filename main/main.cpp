@@ -39,7 +39,7 @@
 #include "Debouncer.hpp"
 #include <cmath>
 
-// #include "i2c.hpp"
+//#include "i2c.hpp"
 // #include "logger.hpp"
 // #include "timer.hpp"
 // #include "vl53l.hpp"
@@ -53,22 +53,24 @@
 // #define Y_START -1.5811717465753425
 // #define H_START 1.7126933813990632
 
-#define POINT_DENSITY 400
-#define CIRCLE_RADIUS 1.25
+#define CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+#define POINT_DENSITY 500
+#define CIRCLE_RADIUS 0.25
 // #define CCW 1
 #define LINSPEED_ 0.03
 #define BLINK_MS 1000
 //#define THE_COLOR Color{255,0,10}
-#define THE_COLOR Color{30,60,255}  // assume blue and red are swapped in old robots
-//#define LED_COLOR {THE_COLOR,THE_COLOR,THE_COLOR,Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0}}
-#define LED_COLOR {Color{255, 0, 0}, Color{128,128,0}, Color{0,255,0}, Color{0,128,128}, Color{0,0,255}, Color{128,0,128}, Color{0,0,0}}
+#define THE_COLOR Color{255,60,30}  // assume blue and red are swapped in old robots
+#define LED_COLOR {THE_COLOR,THE_COLOR,THE_COLOR,Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0},Color{0, 0, 0}}
+// #define LED_COLOR {Color{255, 0, 0}, Color{128,128,0}, Color{0,255,0}, Color{0,128,128}, Color{0,0,255}, Color{128,0,128}, Color{0,0,0}}
 //#define CMD_COLOR {Color{77,77,95}, Color{92,104,69}, Color{159,61,38}, Color{148,72,36}, Color{200,40,35}, Color{107,76,73}}
 
 double ROBOT_WIDTH = 0.13; // in meters
 int num_points = POINT_DENSITY;
 
 #define CONNECT_WIFI 1
-// #define COLOR_SENSOR 1
+#define COLOR_SENSOR 1
+// #define REPEAT_PATH 1
 // #define WANDER 1
 // VL53L0X sensor;
 TCS34725 colorSensor = TCS34725();
@@ -106,10 +108,100 @@ VL53L0X sensorLeft;
 VL53L0X sensorRight;
 
 LED led;
-PurePursuit purePursuit = PurePursuit(0.10); // Look ahead distance 0.05
+PurePursuit purePursuit = PurePursuit(0.05); // Look ahead distance 0.05
 
 State state = State::IDLE;
-static int thresh;
+static int thresh; 
+enum class RecalState { zero_cross, first_cross, second_cross, idle};
+RecalState recal_state = RecalState::zero_cross;
+#define CAL_D 0.0425  // distance of tape in meters
+#define CAL_X0 0.0    // X position of the 2nd edge of first line
+#define CAL_Y2 -0.20  // Y position of the 2nd edge of second line
+
+// State machine for recalbiration pose based on reflectance sensor
+static RecalState check_recalibrate(int reflectance) { 
+    static int cal_thresh = 20;
+    static Pose2d recal_pose0, recal_pose1, recal_pose2;
+    static int last_reflectance = 1000;  
+
+    if ( ((reflectance < cal_thresh && last_reflectance >= cal_thresh) || (reflectance >= cal_thresh && last_reflectance < cal_thresh))
+            && (purePursuit.getPath()->getCurrentIndex() >= 0)) {
+        // state transition occurs - crosses a line // threshold was 175 for newJen
+        switch (recal_state)
+        {
+        case RecalState::zero_cross:
+            recal_pose0 = Odometry::getCurrentPose();
+            // Odometry::seed(Pose2d(CAL_X0, recal_pose0.getY(), recal_pose0.getHeading()));
+            recal_state = RecalState::first_cross;
+            printf("Pose: %.6f %.6f \n", recal_pose0.getX(), recal_pose0.getY());
+            break;
+        
+        case RecalState::first_cross:
+            recal_pose1 = Odometry::getCurrentPose();
+            // recal_state = RecalState::second_cross;
+            {
+            double hyp1 = sqrt((recal_pose1.getY() - recal_pose0.getY())*(recal_pose1.getY() - recal_pose0.getY()) 
+                            +(recal_pose1.getX() - recal_pose0.getX())*(recal_pose1.getX() - recal_pose0.getX()));
+            double angle = acos( CAL_D/ (hyp1 < CAL_D? CAL_D : hyp1))*(((recal_pose1.getY()-recal_pose0.getY())*(recal_pose1.getX()-recal_pose0.getX())) >= 0? 1: -1);
+            if (fabs(cos(angle - recal_pose1.getHeading())-1) > fabs(cos(angle+M_PI/2 - recal_pose1.getHeading())-1)) {
+                angle += M_PI/2;
+            }
+            if (angle < -M_PI) {
+                angle += 2 * M_PI;
+            } else if (angle > M_PI) {
+                angle -= 2 * M_PI;
+            }
+            Odometry::seed(Pose2d(CAL_X0, recal_pose1.getY(), angle));
+            // motorLeft.stop();
+            // motorRight.stop();
+            // state = State::IDLE;
+            recal_state = RecalState::zero_cross;
+            printf("Hyp: %.6f %.6f %.6f %.2f\n", hyp1, CAL_X0, recal_pose1.getY(), angle*180.0/M_PI);
+            }
+            break;
+
+        case RecalState::second_cross:
+            recal_pose2 = Odometry::getCurrentPose();
+            {
+                // disbance travelled between two parallel constant x lines with spacing CAL_DX
+                double hyp2 = sqrt((recal_pose2.getY() - recal_pose1.getY()) * (recal_pose2.getY() - recal_pose1.getY()) +
+                                (recal_pose2.getX() - recal_pose1.getX()) * (recal_pose2.getX() - recal_pose1.getX()));
+                // distance travelled between first crossing and third crossing
+                //double hyp1 = sqrt((recal_pose2.getY() - recal_pose0.getY()) * (recal_pose2.getY() - recal_pose0.getY()) +
+                //                (recal_pose2.getX() - recal_pose0.getX()) * (recal_pose2.getX() - recal_pose0.getX()));
+                // calculate angle of travel - assuming straight line motion between all crossings
+                //double angle = acos( CAL_DX/ hyp2)*(((recal_pose2.getY()-recal_pose0.getY())*CAL_DX) >= 0? 1: -1);
+                //angle += CAL_DX > 0 ? 0: M_PI;
+                double angle = asin( CAL_D/ hyp2)*(((recal_pose2.getX()-recal_pose1.getX())*CAL_D) >= 0? 1: -1);
+                if (fabs(cos(angle - recal_pose2.getHeading())-1) > fabs(cos(M_PI + angle - recal_pose2.getHeading())-1)) {
+                    angle = M_PI + angle;
+                }
+                if (angle < -M_PI) {
+                    angle += 2 * M_PI;
+                } else if (angle > M_PI) {
+                    angle -= 2 * M_PI;
+                }
+                // printf("Hyp1: %.6f, Hyp2: %.6f, Angle: %.6f\n", hyp1, hyp2, angle);
+                Odometry::seed(Pose2d(recal_pose2.getX(), CAL_Y2, angle));
+                // motorLeft.stop();
+                // motorRight.stop();
+                // state = State::IDLE;
+                ESP_LOGI(TAG, "Recalibration: Y corrections: %.3f, %.3f, %.3f", recal_pose2.getX(), CAL_Y2, angle);
+            }
+            recal_state = RecalState::zero_cross;
+            break;
+
+        default:
+            break;
+        }
+        ESP_LOGI(TAG, "Reflectance switches to above/below threshold: %d", reflectance);
+    }
+    last_reflectance = reflectance;
+    // printf("Reflectance: %d, Thresh: %d\n", reflectance, thresh);
+    return recal_state;
+}
+
+
 static void runTheRobot(void *pvParameters)
 {
     double yaw = IMUHelper::getYaw();
@@ -125,11 +217,11 @@ static void runTheRobot(void *pvParameters)
     Pose2d pose, realpose;
     int hitTheLineCount = 0;
 
-    // for (int i = 0; i < POINT_DENSITY; ++i) {  // squircle
-    //      float t = i/POINT_DENSITY*2*3.1415926; // t from 0 to 2*PI
-    //      xPoses[i] = 1*signum(sin(t))*pow(abs(sin(t)),0.2);
-    //      yPoses[i] = 1*signum(cos(t))*pow(abs(cos(t)),0.2)-1;
-    // }
+    for (int i = 0; i < POINT_DENSITY; ++i) {  // squircle
+          float t = i/POINT_DENSITY*2*3.1415926; // t from 0 to 2*PI
+          xPoses[i] = 1*signum(sin(t))*pow(abs(sin(t)),0.2);
+          yPoses[i] = 1*signum(cos(t))*pow(abs(cos(t)),0.2)-1;
+    }
 
     // for (int i = 0; i < 200; ++i) {  // lissajous figure
     //     float t = i/200.0*2*3.1415926; // t from 0 to 2*PI
@@ -157,13 +249,14 @@ static void runTheRobot(void *pvParameters)
         yPoses[i] = CIRCLE_RADIUS * cos(t);
     }
     #else
-    printf("Creating clockwise circle path\n");
+    /* printf("Creating clockwise circle path\n");
     for (int i = 0; i < POINT_DENSITY; ++i) 
     {
         float t = i / (float)POINT_DENSITY * 2 * 3.1415926; // t from 0 to 2*PI
-        xPoses[i] = CIRCLE_RADIUS * sin(t);
+        xPoses[i] = 1.5*CIRCLE_RADIUS * sin(t);
         yPoses[i] = CIRCLE_RADIUS * cos(t); 
     }
+    */
     #ifdef JENNY
     // manual override for jenny's
     {
@@ -177,15 +270,22 @@ static void runTheRobot(void *pvParameters)
     #endif
     #endif
 
+    #ifdef CCW
+        Odometry::seed(Pose2d({0.0, CIRCLE_RADIUS, -M_PI}));
+    #else
+        Odometry::seed(Pose2d({0.0, CIRCLE_RADIUS, 0})); // Seed the odometry with a starting pose squircle/circle
+        IMUHelper::resetYaw(0.0);
+    #endif
     purePursuit.setPath(xPoses, yPoses, POINT_DENSITY);
     purePursuit.start();
-    printf("Starting main loop\n");
+    printf("Starting main loop - state = %d \n", (int) state);
     while (true)
     {
         // printf("IMU YAW: %f\n", IMUHelper::getYaw(true));
 #ifdef COLOR_SENSOR
         int reflectance = colorSensor.getClear();
-        // printf("Reflectance: %d, Thresh: %d\n", reflectance, thresh);
+        check_recalibrate(reflectance);
+        
 #ifndef WANDER        
         if (reflectance > thresh && state == State::ACTIVE_MOVING)
         {
@@ -201,11 +301,7 @@ static void runTheRobot(void *pvParameters)
             // ESP_LOGW(TAG, "Reflectance threshold exceeded! Stopping. Reflectance is %d", reflectance);
         }
 #endif
-#endif
 
-// printf("State: %d\n", (int)state);
-
-#ifdef COLOR_SENSOR
 #ifdef WANDER
         if (reflectance > thresh)
         {
@@ -217,6 +313,9 @@ static void runTheRobot(void *pvParameters)
         }
 #endif
 #endif
+
+// printf("State: %d\n", (int)state);
+
         switch (state)
         {
 #ifdef WANDER
@@ -316,28 +415,40 @@ static void runTheRobot(void *pvParameters)
             led.set_color_rgb(0, 0, 255);
             break;
         }
-#endif
-#ifndef WANDER
+#else
         case State::CALIB_IMU:
         {
             // Code for calibrating IMU
             led.set_color_rgb(255, 0, 0);
             motorLeft.set(1);
             motorRight.set(-1);
-            printf("Accuracy: %d\n", (int) IMUHelper::getEuler().accuracy);
-            if (IMUHelper::getEuler().accuracy == BNO08xAccuracy::HIGH)
-            {
-                state = State::WAITING_FOR_HUMAN;
-                
+            printf("IMU Calibration Accuracy: ");
+            printf("Accuracy: %d,  Yaw: %f \n", (int) IMUHelper::getEuler().accuracy, IMUHelper::getYaw(true));
+            /* 
+            static int jj=0;
+            // wait until high accuracy is reached for 10 consecutive readings
+            if (IMUHelper::getEuler().accuracy >= BNO08xAccuracy::HIGH)
+                jj++;
+            else
+                jj=0;
+            if (jj>=10) {
+                IMUHelper::imu.dynamic_calibration_disable(BNO08xCalibrationType::all);
+                jj = 0; // reset for next entry of CALIB_IMU
             }
+            */
+            IMUHelper::start();
+            state = State::WAITING_FOR_HUMAN;
             break;
         }
         case State::WAITING_FOR_HUMAN:
         {
             // Do nothing, waiting for human intervention
+            // yaw = IMUHelper::getYaw(true);
+            // printf("IMU YAW while waiting: %f\n", yaw);
             motorLeft.stop();
             motorRight.stop();
             led.set_color_rgb(0, 255, 0);
+            ESP_LOGW(TAG, "Taring IMU in 5 second ... ");
             vTaskDelay(5000 / portTICK_PERIOD_MS); // wait for 5 seconds
             #ifndef CONNECT_WIFI
                 #ifdef CCW
@@ -347,14 +458,19 @@ static void runTheRobot(void *pvParameters)
                 #endif
                 state = State::ACTIVE_MOVING;
             #endif
+            ESP_LOGW(TAG, "Taring IMU now");
+            IMUHelper::tare();
+            // IMUHelper::resetYaw(); // set yaw to 0.0, i.e. tare 
+            IMUHelper::resetYaw(0.0);
             Odometry::start();
             state = State::ACTIVE_MOVING;
-            // led.configure_blink(BLINK_MS, LED_COLOR, true, 0);
+            led.configure_blink(BLINK_MS, LED_COLOR, true, 0);
             break;
         }
         case State::ACTIVE_MOVING:
         { // Code for active moving state
-
+            // yaw = IMUHelper::getYaw();
+            // printf("IMU YAW while waiting: %f\n", yaw);
             if (!purePursuit.checkStop())
             {
                 pose = Odometry::getCurrentPose();
@@ -362,21 +478,24 @@ static void runTheRobot(void *pvParameters)
                 purePursuit.compute(pose.getX(),
                                     pose.getY(),
                                     pose.getHeading());
-                double omega = purePursuit.getCurvature() * LINSPEED; // m^-1 v_d = 0.01 m/s
-                double right = (LINSPEED + ROBOT_WIDTH * omega / 2.0);
-                double left = (LINSPEED - ROBOT_WIDTH * omega / 2.0);
-                if (std::max(fabs(right), fabs(left)) > 1.5*LINSPEED){
+                double speed = (purePursuit.getFrontorBack() >= 0? LINSPEED : -LINSPEED);
+                double omega = purePursuit.getCurvature() * speed; // m^-1 v_d = 0.01 m/s
+                double right = (speed + ROBOT_WIDTH * omega / 2.0);
+                double left = (speed - ROBOT_WIDTH * omega / 2.0);
+                if (std::max(fabs(right), fabs(left)) > 1.*LINSPEED){
                     if (fabs(right) > fabs(left)){
-                        right = 1.5*LINSPEED * (right/fabs(right));
-                        left = left * (1.5*LINSPEED/fabs(right));
+                        right = 1.*LINSPEED * (right/fabs(right));
+                        left = left * (1.*LINSPEED/fabs(right));
                     } else {
-                        left = 1.5*LINSPEED * (left/fabs(left));
-                        right = right * (1.5*LINSPEED/fabs(left));
+                        left = 1.*LINSPEED * (left/fabs(left));
+                        right = right * (1.*LINSPEED/fabs(left));
                     }
                 }
                 
-                // left = right = LINSPEED; // temp disable turning
-               printf("X: %f, Y: %f, H: %f, RX: %f, RY: %f, RH: %f\n", pose.getX(), pose.getY(), pose.getHeading() * 180 / M_PI, realpose.getX(), realpose.getY(), realpose.getHeading() * 180 / M_PI);
+                // left = right = 0.005; // temp disable turning
+                printf("Yaw: %f, %f \n", pose.getHeading() * 180 / M_PI, IMUHelper::getYaw(true));
+                //printf("X: %f, Y: %f, H: %f, GX: %f, GY: %f \n", pose.getX(), pose.getY(), pose.getHeading() * 180 / M_PI, purePursuit.getGoalX(), purePursuit.getGoalY());
+                //printf("X: %f, Y: %f, H: %f, GX: %f, GY: %f \n", pose.getX(), pose.getY(), pose.getHeading() * 180 / M_PI, Odometry::vLeft, Odometry::vRight);
 
                 // printf("Left: %f, Right: %f, Omega: %f, curvature: %f, X: %f, Y: %f, H: %f, Gx: %f, Gy: %f\n", left, right, omega, purePursuit.getCurvature(), pose.getX(), pose.getY(), pose.getHeading() * 180 / M_PI, purePursuit.getGoalX(), purePursuit.getGoalY());
                 motorLeft.setReferenceMetersPerSec(left);
@@ -386,13 +505,19 @@ static void runTheRobot(void *pvParameters)
             else
             {
                 #ifdef CONNECT_WIFI
-                    purePursuit = PurePursuit(0.10);
-                    purePursuit.setPath(xPoses, yPoses, num_points);
-                    purePursuit.start();               
-                    printf("restarting\n");
-                    // motorLeft.stop();
-                    // motorRight.stop();
-                    // ESP_LOGW(TAG, "Reached the goal!");
+                    #ifdef REPEAT_PATH
+                        purePursuit = PurePursuit(0.05);
+                        purePursuit.setPath(xPoses, yPoses, num_points);
+                        purePursuit.start();               
+                        printf("restarting\n");
+                    #else
+                        motorLeft.stop();
+                        motorRight.stop();
+                        ESP_LOGW(TAG, "Reached the goal!");
+                        led.set_blink_on(false);
+                        led.set_color_rgb(255, 0, 0);
+                        state = State::IDLE;
+                    #endif
                 #else
                     purePursuit = PurePursuit(0.10);
                     purePursuit.setPath(xPoses, yPoses, POINT_DENSITY);
@@ -438,21 +563,25 @@ static void setupHardware(void)
     led.set_color_rgb(255, 255, 255);
     // Add timeout for IMUHelper::init()
     {
-        const int timeout_ms = 3000;
+        const int timeout_ms = 10000;
         int elapsed = 0;
         bool imu_init_done = false;
         TaskHandle_t imuInitTask;
         auto imuInitWrapper = [](void *param)
         {
+            ESP_LOGI(TAG, "Starting of IMUHelper::init() ");
             if (IMUHelper::init() == 0)
             {
-                IMUHelper::start();
+                // IMUHelper::start();  // wait for calibration before starting - PL debug/change
                 vTaskDelete(NULL);
+                ESP_LOGI(TAG, "IMUHelper::init() started");
             } else {
                 ESP_LOGE(TAG, "IMUHelper::init() failed");
                 vTaskSuspend(NULL);
             }
+            ESP_LOGW(TAG, "End of IMUHelper::init() ");
         };
+         
         xTaskCreate(imuInitWrapper, "IMUInitTask", 8192, NULL, 5, &imuInitTask);
         while (!imu_init_done && elapsed < timeout_ms)
         {
@@ -462,7 +591,8 @@ static void setupHardware(void)
             if (eTaskGetState(imuInitTask) == eDeleted)
             {
                 imu_init_done = true;
-                Odometry::setUseImu(false);
+                Odometry::setUseImu(true);
+                printf("IMU Calibration State \n");
                 state = State::CALIB_IMU;
             }
         }
@@ -474,12 +604,12 @@ static void setupHardware(void)
             state = State::WAITING_FOR_HUMAN;
         }
     }
-    Odometry::setUseImu(false);
+    // Odometry::setUseImu(true); // forced true / false for testing without IMU
 #ifdef WANDER
     state = State::ACTIVE_WANDERING;
-#else
-        state = State::WAITING_FOR_HUMAN;
-
+//#else
+        // state = State::WAITING_FOR_HUMAN;
+        // state = State::CALIB_IMU;
 #endif
 
     if (i2c_driver_install(I2C_NUM_0, I2C_MODE_MASTER, 0, 0, 0) == ESP_OK)
@@ -599,6 +729,7 @@ static void connect_wifi(void *pvParameters)
             } else {
                 ESP_LOGI(TAG, "Setting state to %d", state);
                 ::state = static_cast<State>(state);
+                printf("State set to %d \n", state);
             }
         }
         else if (strncmp(data, "stop", data_len) == 0)
@@ -674,7 +805,9 @@ static void connect_wifi(void *pvParameters)
                 ESP_LOGW(TAG, "Malformed load_path command: too short");
             } else {
                 // Pointer to start of packed data
-                // Crashes when n > 121. Buffer is set to 1024 bytes in JS side in"C:\esp\v5.4.1\esp-idf\components\mqtt\Kconfig" is too small
+                // Updated buffer size to 4096 bytes. Max points would now be 121+3*1024/(2*4)=121+384=505
+                // Crashes when n > 121 when buffer size was 1024. Buffer was set to 1024 bytes in JS side in"C:\esp\v5.4.1\esp-idf\components\mqtt\Kconfig" is too small.
+                // Default buffer size is now 4096 set in idf.py menuconfig - then search("/") for MQTT_BUF_SIZE
                 const char* ptr = data + 9;
                 int n = 0;
                 memcpy(&n, ptr, sizeof(int));
@@ -692,12 +825,14 @@ static void connect_wifi(void *pvParameters)
                         ptr += sizeof(float);
                         xPoses[i] = x;
                         yPoses[i] = y;
+                        // printf("i-(x,y) = %d: (%f, %f)\n",i,x,y);
                     }
                     ESP_LOGI(TAG, "Loaded path with %d points. x[0]=%f, y[0]=%f", n, xPoses[0], yPoses[0]);
-                    printf("Loaded path with %d points. x[0]=%f, y[0]=%f\n", n, xPoses[0], yPoses[0]);
+                    printf("Loaded path with %d points. x[0]=%f, y[0]=%f, x[%d]=%f, y[%d]=%f\n", n, xPoses[0], yPoses[0], n-1, xPoses[n-1], n-1, yPoses[n-1]);
                     purePursuit.setPath(xPoses, yPoses, n);
                     purePursuit.start();
                     state = State::ACTIVE_MOVING;
+                    led.configure_blink(BLINK_MS, LED_COLOR, true, 0);
                 }
             }
         }
@@ -757,6 +892,8 @@ static void connect_wifi(void *pvParameters)
 
 #endif
 
+
+
 extern "C" void app_main()
 {
 
@@ -764,8 +901,11 @@ extern "C" void app_main()
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     SettingsHelper::init();
-
+    // printf("2 second delay to connect power to IMU...\n");
+    // vTaskDelay(2000 / portTICK_PERIOD_MS); 
     setupHardware();
+    // printf("IMU Product IDs:\n");
+    // IMUHelper::imu.print_product_ids();
     #ifdef CONNECT_WIFI
         xTaskCreate(connect_wifi, "connect_wifi", 8192, NULL, 5, NULL);
         printf("Waiting for wifi...\n");
@@ -780,6 +920,11 @@ extern "C" void app_main()
                                            {
         ROBOT_WIDTH = setting.second;
         ESP_LOGI(TAG, "Set robot width to %f", ROBOT_WIDTH); });
+
+
+    // Set up BNO08x again
+    // printf("BNO8x initialize %d \n", (int) IMUHelper::imu.initialize());
+    // IMUHelper::start();
 
     ESP_LOGI(TAG, "STARTING");
 
@@ -796,12 +941,18 @@ extern "C" void app_main()
     snprintf(macString, sizeof(macString), "%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     printf("MAC Address: %s\n", macString);
 
+        ESP_LOGI(TAG, "Calibrating IMU...");
+    IMUHelper::calibrate();
+        ESP_LOGI(TAG, "IMU Calibration complete.");
+    IMUHelper::imu.dynamic_calibration_enable(BNO08xCalSel::magnetometer);
+        ESP_LOGI(TAG, "Restarted dynamic calibration for magnetometer.");
+
     TaskHandle_t robotHandle;
     xTaskCreate(runTheRobot, "runTheRobot", 10240, NULL, 5, &robotHandle);
     
 #ifdef COLOR_SENSOR
     Color thecolor = colorSensor.getColor();
-    //vTaskDelay(2000 / portTICK_PERIOD_MS); // wait for sensor to stabilize
+    vTaskDelay(2000 / portTICK_PERIOD_MS); // wait for sensor to stabilize
     thecolor = colorSensor.getColor();
     printf("Initial Color Readings R:%d G:%d B:%d\n", thecolor.r, thecolor.g, thecolor.b);
 

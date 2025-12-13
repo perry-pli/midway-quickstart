@@ -35,6 +35,8 @@
 
 #include <string.h>
 
+#include <stdio.h> // debug - added by PL 12/5/2025
+
 // ------------------------------------------------------------------------
 // Private type definitions
 
@@ -489,22 +491,31 @@ static int opProcess(sh2_t *pSh2, const sh2_Op_t *pOp)
 
     uint32_t now_us = start_us;
     
+    // printf("Waiting for pOp to become 0 \n");
     // While op not complete and not timed out.
     while ((pSh2->pOp != 0) &&
            ((pOp->timeout_us == 0) ||
             ((now_us-start_us) < pOp->timeout_us))) {
+//    while ((pSh2->pOp != 0) &&
+//           (((now_us-start_us) < 2000000))) {
         // Service SHTP to poll the device.
+        // printf("In opProcess - pOp !=0: %d, elapsed/now/start times: %ld  %ld %ld\n", (pSh2->pOp !=0), now_us-start_us, now_us, start_us); // debug - added by PL 12/5/2025
         shtp_service(pSh2->pShtp);
 
         // Update the time
         now_us = pSh2->pHal->getTimeUs(pSh2->pHal);
     }
+    // printf("In opProcess - 2 pOp !=0: %d, elapsed/now/start times: %ld  %ld %ld\n", (pSh2->pOp !=0), now_us-start_us, now_us, start_us); // debug - added by PL 12/5/2025
 
     if (pSh2->pOp != 0) {
         // Operation has timed out.  Clean up.
         pSh2->pOp = 0;
         pSh2->opStatus = SH2_ERR_TIMEOUT;
+        // printf("opProcess - operation timed out \n"); // debug - added by PL 12/5/2025
     }
+
+        // printf("End of opProcess \n"); // debug - added by PL 12/5/2025
+
 
     return pSh2->opStatus;
 }
@@ -1851,8 +1862,12 @@ int sh2_getProdIds(sh2_ProductIds_t *prodIds)
     memset(&pSh2->opData, 0, sizeof(sh2_OpData_t));
     
     pSh2->opData.getProdIds.pProdIds = prodIds;
+    // ("Entering opProcess(pSh2, @getProdIDop) inside sh2_getProdIds \n"); // debug - added by PL 12/5/2025
 
-    return opProcess(pSh2, &getProdIdOp);
+    int result = opProcess(pSh2, &getProdIdOp);
+    // printf("sh2_getProdIds opProcess(pSh2, @getProdIDop) = %d \n", result); // debug - added by PL 12/5/
+    return result;
+    // return opProcess(pSh2, &getProdIdOp);
 }
 
 /**

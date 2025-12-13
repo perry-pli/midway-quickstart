@@ -19,7 +19,11 @@ class BNO08xRptARVRStabilizedRV : public BNO08xRptRVGeneric
             : BNO08xRptRVGeneric(ID, rpt_bit, sync_ctx)
         {
         }
-
+        // added: PL 2025-12-11 following methods similar to BNO08xRptGameRV
+        bool tare(bool x = true, bool y = true, bool z = true);
+        bool tare_persist();
+        void tare_clear();
+        
     private:
         void update_data(sh2_SensorValue_t* sensor_val) override;
         static const constexpr char* TAG = "BNO08xRptARVRStabilizedRV";

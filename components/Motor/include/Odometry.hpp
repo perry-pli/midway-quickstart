@@ -108,9 +108,10 @@ protected:
     static double previousHeading;
     static double lastRightDistance;
     static double lastLeftDistance;
-    static Pose2d updateSimple(double vLeft, double vRight, double headingRad, uint64_t tt);
-    static Pose2d updateSimpleNoImu(double vLeft, double vRight, uint64_t tt);
+    // static Pose2d updateSimple(double vLeft, double vRight, double headingRad, uint64_t tt);
+    // static Pose2d updateSimpleNoImu(double vLeft, double vRight, uint64_t tt);
     static Pose2d updateSimpleNoImu2(double vLeft, double vRight, uint64_t tt);
+    static Pose2d updateWImu2(double vLeft, double vRight, double headingRad, uint64_t tt);
     static Pose2d update(double vLeft, double vRight, double headingRad, uint64_t tt);
     static Pose2d cam_update(Pose2d pose_hat, const Vector2d& pos_cam);
     static void timer(void* arg);

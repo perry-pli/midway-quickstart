@@ -96,12 +96,13 @@
     "scoped_allocator": "cpp",
     "typeindex": "cpp",
     "valarray": "cpp",
-    "queue": "cpp"
+    "queue": "cpp",
+    "*.inc": "cpp"
   },
   "idf.espIdfPath": "/Users/Dad/esp/v5.5.1/esp-idf",
   "idf.toolsPath": "/Users/Dad/.espressif/tools",
   "idf.port": "/dev/tty.usbserial-0001",
-  "idf.pythonBinPath": "/usr/local/bin/python3",
+  "idf.pythonBinPath": "/Users/Dad/.espressif/tools/python_env/idf5.5_py3.14_env/bin/python",
   "terminal.integrated.profiles.osx": {
     "bash (login)": {
       "path": "bash",

@@ -25,6 +25,7 @@ public:
     void computeNextGoalPoint(double xPos, double yPos);
     double getCurvature();
     double static getDistance(float x0, float y0, float x1, float y1);
+    double getFrontorBack() { return _YGoalRelRobot; }
     // void printPath();
 
 private:
@@ -51,4 +52,7 @@ private:
 
     // Current goal point y value.
     double _goalY;
+
+    // YGoal relative to robot heading
+    double _YGoalRelRobot;
 };

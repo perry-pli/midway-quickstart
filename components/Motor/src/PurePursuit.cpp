@@ -44,23 +44,24 @@ void PurePursuit::computeNextGoalPoint(double xPos, double yPos)
 	CatmullRom& path = *_path;
 
 	float dist = INFINITY;
-	float prevDist = 0;
+	float prevDist = INFINITY; // changed from 0
 	float minDist = INFINITY;
 	float minIterX = 0;
 	float minIterY = 0;
+	double iterX = 0;
+	double iterY = 0;
 
 	// TODO: No need to use minimum since break condition is prevDist < dist.
 	// Simplify code.
 	while (true)
 	{
+		iterX = path.getIterationX();
+		iterY = path.getIterationY();
 
-		
-		double iterX = path.getIterationX();
-		double iterY = path.getIterationY();
-
-		prevDist = dist;
-		dist = fabs(getDistance(xPos, yPos, iterX, iterY) - _LOOK_AHEAD);
-		if (dist < minDist)
+		if (dist > -0.5*_LOOK_AHEAD) prevDist = dist;
+		// dist = fab(getDistance(xPos, yPos, iterX, iterY) - _LOOK_AHEAD);
+		dist = getDistance(xPos, yPos, iterX, iterY) - _LOOK_AHEAD; // PL - 11/18/23 - eliminate fabs to prefer points beyond lookahead distance
+		if (dist > -0.5*_LOOK_AHEAD && dist < minDist)
 		{
 			minDist = dist;
 			minIterX = iterX;
@@ -88,12 +89,14 @@ void PurePursuit::computeNextGoalPoint(double xPos, double yPos)
 	}
 	_goalX = minIterX;
 	_goalY = minIterY;
+	// printf("Last points: %f, %f, dist: %f \n", _goalX, _goalY, minDist);
 
 	// Ensures that the stop condition can be met.
 	// Stop condition involves path.hasNext();
-	if (path.hasNext())
-	{
-		path.prev();
+	if (!path.hasNext()) { // at the end of the path, use the last point
+		_goalX = iterX;
+		_goalY = iterY;
+		printf("Last points: %f, %f \n", _goalX, _goalY);
 	}
 }
 
@@ -121,6 +124,7 @@ void PurePursuit::compute(double xPos, double yPos, double heading)
 	float yGoalTranslated = _goalY - yPos;
 	// Second rotate the coordinate system such that the wheel axle points to the x-axis.
 	double xGoalRelRobot = xGoalTranslated * cos(phi) + yGoalTranslated * sin(phi);
+	_YGoalRelRobot = xGoalTranslated * cos(heading) + yGoalTranslated * sin(heading);
 
 	// 5. Calculate the curvature.
 	// _curvature = 2 * xGoalRelRobot / _LOOK_AHEAD / _LOOK_AHEAD;
@@ -147,31 +151,31 @@ void PurePursuit::compute(double xPos, double yPos, double heading)
 	if (!path.hasNext())
 	{
 		// Check for stoping condition
-		int length = path.getLength();
-		float p0x = path.getX(length - 2);
-		float p0y = path.getY(length - 2);
-		float p1x = path.getX(length - 1);
-		float p1y = path.getY(length - 1);
-		float p2x = xPos;
-		float p2y = yPos;
-		float phi1 = atan2(p1y - p0y, p1x - p0x);
-		float phi2 = atan2(p2y - p1y, p2x - p1x);
-		float theta = fabs(phi2 - phi1);
-		if (theta < PI/2 || theta > 3*PI/2)
-		{
-			// Serial.println("STOP TRUE");
-			// Serial.print(p0x); Serial.print("\t");
-			// Serial.print(p0y); Serial.print("\t");
-			// Serial.print(p1x); Serial.print("\t");
-			// Serial.print(p1y); Serial.print("\t");
-			// Serial.print(p2x); Serial.print("\t");
-			// Serial.print(p2y); Serial.print("\t");
-			// Serial.print(phi1); Serial.print("\t");
-			// Serial.print(phi2); Serial.print("\t");
-			// Serial.println(theta);
-			_stop = true;
-		}
-		// _stop = true;
+		// int length = path.getLength();
+		// float p0x = path.getX(length - 2);
+		// float p0y = path.getY(length - 2);
+		// float p1x = path.getX(length - 1);
+		// float p1y = path.getY(length - 1);
+		// float p2x = xPos;
+		// float p2y = yPos;
+		// float phi1 = atan2(p1y - p0y, p1x - p0x);
+		// float phi2 = atan2(p2y - p1y, p2x - p1x);
+		// float theta = fabs(phi2 - phi1);
+		// if (theta < PI/2 || theta > 3*PI/2)
+		// {
+		// 	// Serial.println("STOP TRUE");
+		// 	// Serial.print(p0x); Serial.print("\t");
+		// 	// Serial.print(p0y); Serial.print("\t");
+		// 	// Serial.print(p1x); Serial.print("\t");
+		// 	// Serial.print(p1y); Serial.print("\t");
+		// 	// Serial.print(p2x); Serial.print("\t");
+		// 	// Serial.print(p2y); Serial.print("\t");
+		// 	// Serial.print(phi1); Serial.print("\t");
+		// 	// Serial.print(phi2); Serial.print("\t");
+		// 	// Serial.println(theta);
+		// 	_stop = true;
+		// }
+		if (dist <= 0.01) _stop = true;
 	}
 
 }

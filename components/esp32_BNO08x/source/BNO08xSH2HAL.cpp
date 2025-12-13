@@ -5,6 +5,7 @@
 
 #include "BNO08xSH2HAL.hpp"
 #include "BNO08x.hpp"
+// #include <stdio.h> // debug - added by PL 12/8/2025
 
 BNO08x* BNO08xSH2HAL::imu;
 
@@ -176,6 +177,7 @@ bool BNO08xSH2HAL::spi_wait_for_int()
 {
     if (imu->wait_for_hint() != ESP_OK)
     {
+        // printf("SPI wait for INT timed out \n"); // debug - added by PL 12/5/2025
         hardware_reset();
         return false;
     }

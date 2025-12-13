@@ -7,6 +7,7 @@
 #include <Eigen/Dense> // Essential for linear algebra
 
 #define ROBOT_WIDTH 0.13 // in meters
+#define IMU_ALPHA 0.05 // Weight for IMU heading in IMU sensor fusion
 
 // Define common Eigen types for better readability
 using Vector3d = Eigen::Vector3d;
@@ -45,15 +46,17 @@ int Odometry::periodMs = 50; // Default period in milliseconds
 void Odometry::timer(void* arg) { //TODO replace w/ normal
     // updateSimple(Odometry::vLeft(), Odometry::vRight(), Odometry::heading(), esp_timer_get_time());
     if (useImu)
-        updateSimple(Odometry::vLeft(), Odometry::vRight(), Odometry::heading(), esp_timer_get_time());
+        // updateSimple(Odometry::vLeft(), Odometry::vRight(), Odometry::heading(), esp_timer_get_time());
+        updateWImu2(Odometry::DLeft(), Odometry::DRight(), Odometry::heading(), esp_timer_get_time());
     else
         updateSimpleNoImu2(Odometry::DLeft(), Odometry::DRight(), esp_timer_get_time());
+        // updateWImu2(Odometry::DLeft(), Odometry::DRight(), Odometry::heading(), esp_timer_get_time());
         // updateSimpleNoImu(Odometry::vLeft(), Odometry::vRight(), esp_timer_get_time());
 }
 
 void Odometry::setup(std::function<double(void)> vLeft, std::function<double(void)> vRight, 
-std::function<double(void)> DLeft, std::function<double(void)> DRight, 
-std::function<double(void)> heading) {
+                    std::function<double(void)> DLeft, std::function<double(void)> DRight, 
+                    std::function<double(void)> heading) {
     // Store the wheel velocity and heading functions
     Odometry::vLeft = vLeft;
     Odometry::vRight = vRight;
@@ -152,6 +155,7 @@ void Odometry::realseed(Pose2d pose) {
     realpose = pose;
 }
 
+/*
 Pose2d Odometry::updateSimple(double vLeft, double vRight, double headingRad, uint64_t tt) {
     std::lock_guard<std::mutex> lock(poseMutex); // Lock for thread safety
     // Update the odometry information based on the wheel velocities and current time
@@ -184,7 +188,9 @@ Pose2d Odometry::updateSimple(double vLeft, double vRight, double headingRad, ui
     );
     return currentPose;
 }
+*/
 
+/*
 Pose2d Odometry::updateSimpleNoImu(double vLeft, double vRight, uint64_t tt) {
         // Update the odometry information based on the wheel encoder count change and current time
     double dt = (tt - lastUpdateTime) / 1000000.0; // Convert microseconds to seconds
@@ -209,6 +215,7 @@ Pose2d Odometry::updateSimpleNoImu(double vLeft, double vRight, uint64_t tt) {
     );
     return currentPose;
 }
+*/
 
 Pose2d Odometry::updateSimpleNoImu2(double DLeft, double DRight, uint64_t tt) {
         // Update the odometry information based on the wheel velocities and current time
@@ -234,6 +241,7 @@ Pose2d Odometry::updateSimpleNoImu2(double DLeft, double DRight, uint64_t tt) {
         newHeading
     ); 
 
+    /* Simulated slip 
     float Lslip = 1.0, Rslip = 1.0;
     ds = ((leftDist - lastLeftDistance)*Lslip + (rightDist - lastRightDistance)*Rslip)/2;
     dturn = ((rightDist - lastRightDistance)*Rslip - (leftDist - lastLeftDistance)*Lslip)/ROBOT_WIDTH;
@@ -247,6 +255,7 @@ Pose2d Odometry::updateSimpleNoImu2(double DLeft, double DRight, uint64_t tt) {
     realpose = Pose2d(realpose.getX() + ds * cos(realpose.getHeading()),
                 realpose.getY() + ds * sin(realpose.getHeading()),
                 newHeading);
+    */
     //printf("     Pose - X: %f, Y: %f, H: %f\n", currentPose.getX(), currentPose.getY(), currentPose.getHeading() * 180 / M_PI);
     //printf("Real Pose - X: %f, Y: %f, H: %f\n", realpose.getX(), realpose.getY(), realpose.getHeading() * 180 / M_PI);
     Matrix3d dP;
@@ -262,7 +271,49 @@ Pose2d Odometry::updateSimpleNoImu2(double DLeft, double DRight, uint64_t tt) {
     return currentPose;
 }
 
+Pose2d Odometry::updateWImu2(double DLeft, double DRight, double headingRad, uint64_t tt) {
+        // Update the odometry information based on the wheel velocities and current time
+    double dt = (tt - lastUpdateTime) / 1000000.0; // Convert microseconds to seconds
+    lastUpdateTime = tt;
+    if (dt > 1) {
+        return getCurrentPose(); // If the time difference is too large, return the last known pose
+    }
+    double leftDist = DLeft;
+    double rightDist = DRight;
+    double ds = ((leftDist - lastLeftDistance) + (rightDist - lastRightDistance))/2.0;
+    double dturn = ((rightDist - lastRightDistance) - (leftDist - lastLeftDistance))/ROBOT_WIDTH;
+    double newHeading = (currentPose.getHeading() + dturn);
+    { // Fuse with IMU heading
+        double diff = fmod(headingRad-newHeading, 2.0*M_PI);
+        if (diff < 0.0f) { diff += 2.0*M_PI;}
+        if (diff > M_PI) { diff -= 2.0*M_PI;}
+        newHeading += diff*IMU_ALPHA;  
+    // printf("apriori:%f, IMU: %f, diff: %f \n", newHeading*180.0/M_PI, headingRad*180.0/M_PI, diff*180.0/M_PI);
+    }
+    //keep heading within [-pi, pi]
+    if (newHeading < -M_PI) {
+        newHeading += 2 * M_PI;
+    } else if (newHeading > M_PI) {
+        newHeading -= 2 * M_PI;
+    }
+    currentPose = Pose2d(
+        currentPose.getX() + ds * cos(currentPose.getHeading()),
+        currentPose.getY() + ds * sin(currentPose.getHeading()),
+        newHeading
+    ); 
 
+    Matrix3d dP;
+    find_dP(currentPose.getHeading(), P, ds, dt, dP);
+    P += dP;
+    lastLeftDistance = leftDist;
+    lastRightDistance = rightDist;
+
+    //char buf[96];
+    //currentPose.toString(buf, sizeof(buf));
+    //Telemetry::publishData("odometry/pose", buf);
+
+    return currentPose;
+}
 
 
 

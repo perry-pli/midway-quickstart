@@ -1,0 +1,4 @@
+# Enable custom mqtt config so MQTT_BUFFER_SIZE is visible
+CONFIG_MQTT_USE_CUSTOM_CONFIG=y
+# Increase MQTT buffer (default is 1024)
+CONFIG_MQTT_BUFFER_SIZE=3072

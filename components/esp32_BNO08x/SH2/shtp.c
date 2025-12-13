@@ -25,6 +25,8 @@
 
 #include <string.h>
 
+#include <stdio.h> // debug - added by PL 12/5/2025
+
 // ------------------------------------------------------------------------
 // Private types
 

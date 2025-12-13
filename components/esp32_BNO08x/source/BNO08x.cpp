@@ -80,30 +80,41 @@ BNO08x::~BNO08x()
  */
 bool BNO08x::initialize()
 {
-
+    ESP_LOGW(TAG, "starting to initialize IMU...");
     // initialize configuration arguments
     if (init_config_args() != ESP_OK)
         return false;
+    // ESP_LOGW(TAG, "Done init config args...");
 
     // initialize GPIO
     if (init_gpio() != ESP_OK)
         return false;
+    // vTaskDelay(200 / portTICK_PERIOD_MS);  // added by PL to allow time for GPIO to stabilize
+    // ESP_LOGW(TAG, "Done init GPIO...");
 
     // initialize HINT ISR
     if (init_hint_isr() != ESP_OK)
         return false;
+    // vTaskDelay(200 / portTICK_PERIOD_MS);  // added by PL to allow time for ISR to stabilize
+    // ESP_LOGW(TAG, "Done init HINT ISR...");
 
     // initialize SPI
     if (init_spi() != ESP_OK)
         return false;
+    vTaskDelay(200 / portTICK_PERIOD_MS); // added by PL to allow time for SPI to stabilize
+    // ESP_LOGW(TAG, "Done init SPI...");
 
     // initialize SH2 HAL
-    if (init_sh2_HAL() != ESP_OK)
+    if (init_sh2_HAL() != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to init SH2 HAL...");
         return false;
+    }
+    // ESP_LOGW(TAG, "Done init SH2 HAL...");
 
     // initialize tasks
     if (init_tasks() != ESP_OK)
         return false;
+    // ESP_LOGW(TAG, "Done init tasks...");
 
     // clang-format off
     #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
@@ -491,11 +502,17 @@ esp_err_t BNO08x::init_gpio_inputs()
     gpio_config_t inputs_config;
     inputs_config.pin_bit_mask = (1ULL << imu_config.io_int);
     inputs_config.mode = GPIO_MODE_INPUT;
-    inputs_config.pull_up_en = GPIO_PULLUP_DISABLE;
-    inputs_config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    inputs_config.pull_up_en = GPIO_PULLUP_ENABLE;     // was disable
+    inputs_config.pull_down_en = GPIO_PULLDOWN_DISABLE;   // was disable
     inputs_config.intr_type = GPIO_INTR_NEGEDGE;
 
     ret = gpio_config(&inputs_config);
+
+    if (imu_config.io_int <= GPIO_NUM_33) {
+        gpio_set_pull_mode(imu_config.io_int, GPIO_PULLUP_ONLY);
+    } else {
+        ESP_LOGW(TAG, "io_int %d does not support internal pull-up, skipping", imu_config.io_int);
+    }
 
     if (ret != ESP_OK)
     {
@@ -530,10 +547,24 @@ esp_err_t BNO08x::init_gpio_outputs()
 
     outputs_config.mode = GPIO_MODE_OUTPUT;
     outputs_config.pull_down_en = GPIO_PULLDOWN_DISABLE;
-    outputs_config.pull_up_en = GPIO_PULLUP_DISABLE;
+    outputs_config.pull_up_en = GPIO_PULLUP_ENABLE;  // was disable
     outputs_config.intr_type = GPIO_INTR_DISABLE;
 
     ret = gpio_config(&outputs_config);
+    // added pull up configuration for CS and RST pins (PL - 12/4/2025)
+    if (imu_config.io_cs <= GPIO_NUM_33) {
+        gpio_set_pull_mode(imu_config.io_cs, GPIO_PULLUP_ONLY);
+    } else {
+        ESP_LOGW(TAG, "io_cs %d does not support internal pull-up, skipping", imu_config.io_cs);
+    }
+
+    if (imu_config.io_rst <= GPIO_NUM_33) {
+        gpio_set_pull_mode(imu_config.io_rst, GPIO_PULLUP_ONLY);
+    } else {
+        ESP_LOGW(TAG, "io_rst %d does not support internal pull-up, skipping", imu_config.io_rst);
+    }
+    
+
     if (ret != ESP_OK)
     {
         // clang-format off
@@ -573,7 +604,7 @@ esp_err_t BNO08x::init_gpio()
     gpio_set_level(imu_config.io_cs, 1);
     ESP_LOGI(TAG, "RST GPIO set to LOW for 100ms to reset IMU...");
     gpio_set_level(imu_config.io_rst, 0);
-    vTaskDelay(pdMS_TO_TICKS(200)); // hold RST low for 100ms
+    vTaskDelay(pdMS_TO_TICKS(100)); // hold RST low for 500ms (was 100ms)
     ESP_LOGI(TAG, "RST GPIO set to HIGH to bring IMU out of reset...");
     gpio_set_level(imu_config.io_rst, 1);
 
@@ -765,8 +796,10 @@ esp_err_t BNO08x::init_spi()
  */
 esp_err_t BNO08x::init_sh2_HAL()
 {
+    ESP_LOGW(TAG, "initializing sh2 HAL...");
     // use this IMU in sh2 HAL callbacks
     BNO08xSH2HAL::set_hal_imu(this);
+    // ESP_LOGW(TAG, "Done set_hal_imu(this)");
 
     // register sh2 HAL callbacks
     sh2_HAL.open = BNO08xSH2HAL::spi_open;
@@ -777,6 +810,7 @@ esp_err_t BNO08x::init_sh2_HAL()
 
     // reset BNO08x
     toggle_reset();
+    ESP_LOGW(TAG, "Out of togle_reset() in init_sh2_HAL()");
 
     if (sh2_open(&sh2_HAL, BNO08xSH2HAL::hal_cb, NULL) != SH2_OK)
     {
@@ -788,6 +822,7 @@ esp_err_t BNO08x::init_sh2_HAL()
 
         return ESP_FAIL;
     }
+    ESP_LOGW(TAG, "Done sh2_open()");
 
     init_status.sh2_HAL = true;
 
@@ -796,23 +831,25 @@ esp_err_t BNO08x::init_sh2_HAL()
     if (sh2_getProdIds(&product_IDs) != SH2_OK)
     {
         // clang-format off
-        #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+        // #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
         ESP_LOGE(TAG, "Initialization failed, sh2_getProdIds() call failed.");
-        #endif
+        // #endif
         // clang-format on
 
         return ESP_FAIL;
     }
+    // ESP_LOGW(TAG, "Before print_product_ids()");
 
     // clang-format off
-    #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+    // #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
     print_product_ids(); 
-    #endif
+    // #endif
     // clang-format on
 
-    if (sh2_setSensorCallback(BNO08xSH2HAL::sensor_event_cb, NULL) != SH2_OK)
+    if (sh2_setSensorCallback(BNO08xSH2HAL::sensor_event_cb, NULL) != SH2_OK) {
+        ESP_LOGE(TAG, "sh2_setSensorCallback() failed.");
         return ESP_FAIL;
-
+    }
     return ESP_OK;
 }
 
@@ -1065,7 +1102,9 @@ esp_err_t BNO08x::deinit_sh2_HAL()
 bool BNO08x::hard_reset()
 {
     // toggle reset gpio
+    ESP_LOGW(TAG, "In hard reset - about to toggle_reset()...");
     toggle_reset();
+    // vTaskDelay(100); 
 
     // wait for reset to be detected by SH2 HAL lib
     if (wait_for_reset() == ESP_OK)
@@ -1496,14 +1535,20 @@ bool BNO08x::dynamic_calibration_run_routine()
 
     bno08x_quat_t quat_data;
     bno08x_magf_t magf_data;
+    bno08x_euler_angle_t euler_data;
     uint8_t quat_accuracy_window[WINDOW_SZ] = {0U};
     uint8_t magf_accuracy_window[WINDOW_SZ] = {0U};
+    uint8_t euler_accuracy_window[WINDOW_SZ] = {0U};
     uint8_t quat_window_idx = 0U;
     uint8_t magf_window_idx = 0U;
+    uint8_t euler_window_idx = 0U;
     uint16_t quat_window_sum = 0U;
     uint16_t magf_window_sum = 0U;
+    uint16_t euler_window_sum = 0U;
     BNO08xAccuracy quat_accuracy_avg = BNO08xAccuracy::UNRELIABLE;
     BNO08xAccuracy magf_accuracy_avg = BNO08xAccuracy::UNRELIABLE;
+    BNO08xAccuracy euler_accuracy_avg = BNO08xAccuracy::UNRELIABLE;
+
     int64_t stable_time = 0LL;
     int64_t stable_start_time = 0ULL;
 
@@ -1524,6 +1569,10 @@ bool BNO08x::dynamic_calibration_run_routine()
         return false;
     }
 
+    ESP_LOGI(TAG, "dynamic_calibration_run_routine(): enabling dynamic calibration ...");
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+
     if (!dynamic_calibration_enable(BNO08xCalSel::all))
     {
         // clang-format off
@@ -1535,6 +1584,11 @@ bool BNO08x::dynamic_calibration_run_routine()
         return false;
     }
 
+    ESP_LOGI(TAG, "dynamic_calibration_run_routine(): enabling rv_game ...");
+
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    /*
     if (!rpt.rv_game.enable(100000UL))
     {
         // clang-format off
@@ -1545,6 +1599,23 @@ bool BNO08x::dynamic_calibration_run_routine()
 
         return false;
     }
+    */
+
+    if (!rpt.rv_ARVR_stabilized.enable(100000UL))
+    {
+        // clang-format off
+        #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+        ESP_LOGE(TAG, "dynamic_calibration_run_routine(): failed to enable ARVR stabilized rotation vector report");
+        #endif
+        // clang-format on
+
+        return false;
+    }
+
+    ESP_LOGI(TAG, "dynamic_calibration_run_routine(): enabling cal_magnetometer...");
+
+
+    vTaskDelay(pdMS_TO_TICKS(100));
 
     if (!rpt.cal_magnetometer.enable(100000UL))
     {
@@ -1557,10 +1628,75 @@ bool BNO08x::dynamic_calibration_run_routine()
         return false;
     }
 
-    while (1)
-    {
-        if (data_available())
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    register_cb(
+        [this,&quat_data,&quat_accuracy_window,&quat_window_idx,&magf_data,&magf_accuracy_window,&magf_window_idx,
+              &euler_data,&euler_accuracy_window,&euler_window_idx](uint8_t rpt_ID)
         {
+            switch (rpt_ID)
+            {
+            //case SH2_ROTATION_VECTOR: 
+            //    euler = imu.rpt.rv.get_euler(false);
+            //    break;
+            case SH2_GAME_ROTATION_VECTOR:
+                quat_data = rpt.rv_game.get_quat();
+                quat_accuracy_window[quat_window_idx] = static_cast<uint8_t>(quat_data.accuracy);
+                quat_window_idx++;
+
+                if (quat_window_idx >= WINDOW_SZ)
+                    quat_window_idx = 0U;
+
+                // clang-format off
+                #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+                //ESP_LOGI(TAG, "dynamic_calibration_run_routine(): quat_data: accuracy: %d i: %.3f j: %.3f k: %.3f real: %.3f",
+                //         static_cast<uint8_t>(quat_data.accuracy), quat_data.i, quat_data.j, quat_data.k, quat_data.real);
+                #endif
+                // clang-format on
+                break;
+
+            case SH2_ARVR_STABILIZED_RV:
+                euler_data = rpt.rv_ARVR_stabilized.get_euler(false);
+                euler_accuracy_window[euler_window_idx] = static_cast<uint8_t>(euler_data.accuracy);
+                euler_window_idx++;
+
+                if (euler_window_idx >= WINDOW_SZ)
+                    euler_window_idx = 0U;
+
+                // clang-format off
+                #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+                // ESP_LOGI(TAG, "cal_routine(): euler: accuracy: %d x: %.3f y: %.3f z: %.3f",
+                //         static_cast<uint8_t>(euler_data.accuracy), euler_data.x, euler_data.y, euler_data.z);
+                #endif
+                // clang-format on
+                break;
+
+            case SH2_MAGNETIC_FIELD_CALIBRATED:
+                magf_data = rpt.cal_magnetometer.get();
+                magf_accuracy_window[magf_window_idx] = static_cast<uint8_t>(magf_data.accuracy);
+                magf_window_idx++;
+
+                if (magf_window_idx >= WINDOW_SZ)
+                    magf_window_idx = 0U;
+
+                // clang-format off
+                #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+                // ESP_LOGI(TAG, "dynamic_calibration_run_routine(): magf_data: accuracy: %d x: %.3f y: %.3f z: %.3f ",
+                //   static_cast<uint8_t>(magf_data.accuracy), magf_data.x, magf_data.y, magf_data.z);
+                #endif
+                // clang-format on
+                break;
+            
+            default:
+                break;
+            }
+        });
+
+    while (1) // debug - PL 12/11/2025
+    {
+        /* changed to callback method above
+        if (data_available())
+        {   
             if (rpt.rv_game.has_new_data())
             {
                 quat_data = rpt.rv_game.get_quat();
@@ -1573,8 +1709,8 @@ bool BNO08x::dynamic_calibration_run_routine()
 
                 // clang-format off
                 #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
-                // ESP_LOGI(TAG, "dynamic_calibration_run_routine(): quat_data: accuracy: %d i: %.3f j: %.3f k: %.3f real: %.3f",
-                //         static_cast<uint8_t>(quat_data.accuracy), quat_data.i, quat_data.j, quat_data.k, quat_data.real);
+                ESP_LOGI(TAG, "dynamic_calibration_run_routine(): quat_data: accuracy: %d i: %.3f j: %.3f k: %.3f real: %.3f",
+                         static_cast<uint8_t>(quat_data.accuracy), quat_data.i, quat_data.j, quat_data.k, quat_data.real);
                 #endif
                 // clang-format on
             }
@@ -1591,33 +1727,41 @@ bool BNO08x::dynamic_calibration_run_routine()
 
                 // clang-format off
                 #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
-                // ESP_LOGI(TAG, "dynamic_calibration_run_routine(): magf_data: accuracy: %d x: %.3f y: %.3f z: %.3f ",
-                // static_cast<uint8_t>(magf_data.accuracy), magf_data.x, magf_data.y, magf_data.z);
+                ESP_LOGI(TAG, "dynamic_calibration_run_routine(): magf_data: accuracy: %d x: %.3f y: %.3f z: %.3f ",
+                   static_cast<uint8_t>(magf_data.accuracy), magf_data.x, magf_data.y, magf_data.z);
                 #endif
                 // clang-format on
             }
         }
+        */
 
         quat_window_sum = 0U;
         magf_window_sum = 0U;
+        euler_window_sum = 0U;
 
         // sum windows and take average
         for (int i = 0U; i < WINDOW_SZ; i++)
         {
             quat_window_sum += quat_accuracy_window[i];
             magf_window_sum += magf_accuracy_window[i];
+            euler_window_sum += euler_accuracy_window[i];
         }
 
         quat_accuracy_avg = static_cast<BNO08xAccuracy>(quat_window_sum / WINDOW_SZ);
         magf_accuracy_avg = static_cast<BNO08xAccuracy>(magf_window_sum / WINDOW_SZ);
+        euler_accuracy_avg = static_cast<BNO08xAccuracy>(euler_window_sum / WINDOW_SZ);
+
+        quat_accuracy_avg = BNO08xAccuracy::HIGH;
+
 
         // clang-format off
         #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
-        ESP_LOGI(TAG, "dynamic_calibration_run_routine(): magf_avg_acc: %s quat_avg_acc: %s", BNO08xAccuracy_to_str(magf_accuracy_avg), BNO08xAccuracy_to_str(quat_accuracy_avg));
+        ESP_LOGI(TAG, "IMU_cal_routine(): magf_avg_acc: %s quat_avg_acc: %s euler_avg_acc: %s", 
+            BNO08xAccuracy_to_str(magf_accuracy_avg), BNO08xAccuracy_to_str(quat_accuracy_avg), BNO08xAccuracy_to_str(euler_accuracy_avg));
         #endif
         // clang-format on
 
-        if ((quat_accuracy_avg >= BNO08xAccuracy::HIGH) && (magf_accuracy_avg >= BNO08xAccuracy::MED))
+        if ((quat_accuracy_avg >= BNO08xAccuracy::HIGH) && (magf_accuracy_avg >= BNO08xAccuracy::MED) && (euler_accuracy_avg >= BNO08xAccuracy::HIGH))
         {
             // start timer if accuracy criteria is met
             if (stable_start_time == 0LL)
@@ -1635,6 +1779,8 @@ bool BNO08x::dynamic_calibration_run_routine()
         // check if average accuracy has been stable for required time
         if (stable_time >= STABLE_TIME_CRITERIA_US)
             break;
+
+        vTaskDelay(pdMS_TO_TICKS(100)); // small delay to avoid busy looping
     }
 
     // clang-format off
@@ -1643,6 +1789,7 @@ bool BNO08x::dynamic_calibration_run_routine()
     #endif
     // clang-format on
 
+    
     if (!dynamic_calibration_save())
     {
         // clang-format off
@@ -1654,7 +1801,14 @@ bool BNO08x::dynamic_calibration_run_routine()
         return false;
     }
 
-    if (!dynamic_calibration_disable(BNO08xCalSel::all))
+    int tries = 0;
+
+    while (!dynamic_calibration_disable(BNO08xCalSel::all) && (tries < 5))
+    {
+        tries++;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (tries >= 5)
     {
         // clang-format off
         #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
@@ -1837,13 +1991,18 @@ esp_err_t BNO08x::wait_for_reset()
 void BNO08x::toggle_reset()
 {
     gpio_intr_disable(imu_config.io_int); // disable interrupts before reset
-
+    gpio_set_level(imu_config.io_cs, 0);
+    // vTaskDelay(100);      // added by PL - 200ms delay to let things stabilize(Anton)
     gpio_set_level(imu_config.io_cs, 1);
-
+    // vTaskDelay(100);      // added by PL - 200ms delay to let things stabilize(Anton)
     gpio_set_level(imu_config.io_rst, 0); // set reset pin low
     vTaskDelay(HARD_RESET_DELAY_MS);      // 10ns min, set to larger delay to let things stabilize(Anton)
     gpio_intr_enable(imu_config.io_int);  // enable interrupts before bringing out of reset
+    // vTaskDelay(HARD_RESET_DELAY_MS);   // added by PL to allow some time after enabling interrupts before bringing device out of reset
     gpio_set_level(imu_config.io_rst, 1); // bring out of reset
+    #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+        ESP_LOGW(TAG, "Done toggle_reset()");
+    #endif
 }
 
 /**
